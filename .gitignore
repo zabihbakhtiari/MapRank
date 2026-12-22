@@ -1,0 +1,32 @@
+node_modules/
+.next/
+out/
+dist/
+
+# local data: database, crawl cache, downloaded embedding model
+apps/api/data/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# build output
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Local editor and tooling config
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+PRODUCT.md
+.cursor/
+.cursorrules
+.windsurfrules
+.mcp.json
+.aider*
+.github/copilot-instructions.md
+.impeccable/

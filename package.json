@@ -1,0 +1,22 @@
+{
+  "name": "maprank",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Topical map, internal linking and content consolidation planner",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "start": "node scripts/dev.mjs --prod",
+    "test": "npm test -w apps/api",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
+    "lint": "npm run lint -w apps/web"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

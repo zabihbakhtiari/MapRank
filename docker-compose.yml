@@ -1,0 +1,18 @@
+# Local mail server. Every email MapRank sends lands in the inbox at http://localhost:4326
+# and goes nowhere else. For real delivery, set the SMTP_* values in apps/api/.env.
+name: maprank
+services:
+  mail:
+    image: axllent/mailpit:v1.31
+    container_name: maprank-mail
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4325:1025"
+      - "127.0.0.1:4326:8025"
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: 1000
+    volumes:
+      - mail:/data
+volumes:
+  mail:

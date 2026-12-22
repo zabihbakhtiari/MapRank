@@ -1,0 +1,330 @@
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { DATA_DIR } from './config.ts';
+import { actor } from './context.ts';
+import type { ItemKind, ItemState, PageRecord, Project, ProjectSettings } from './types.ts';
+
+export const db = new DatabaseSync(join(DATA_DIR, 'maprank.db'));
+
+db.exec(`
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  domain TEXT NOT NULL DEFAULT '',
+  seed TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  settings TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'idle',
+  error TEXT,
+  cost REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  analyzed_at INTEGER,
+  results_opened_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS results (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  json TEXT NOT NULL,
+  PRIMARY KEY (project_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS pages (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  json TEXT NOT NULL,
+  PRIMARY KEY (project_id, url)
+);
+
+CREATE TABLE IF NOT EXISTS item_state (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  state TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, kind, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS embeddings (
+  key TEXT PRIMARY KEY,
+  vec BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'editor', 'viewer')),
+  password_hash TEXT,
+  photo TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  notify INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER
+);
+
+-- only hashes are stored, so a copy of the database cannot be used to sign in
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  ip TEXT NOT NULL,
+  device TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('reset', 'invite')),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signins (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  email TEXT NOT NULL COLLATE NOCASE,
+  user_id TEXT,
+  ok INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  location TEXT NOT NULL,
+  device TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS signins_recent ON signins(at);
+
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  user_id TEXT,
+  user_name TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  project_id TEXT,
+  label TEXT NOT NULL,
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
+`);
+
+const hasColumn = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
+if (!hasColumn('projects', 'archived_at')) db.exec('ALTER TABLE projects ADD COLUMN archived_at INTEGER');
+
+// ── Activity log ──────────────────────────────────────────────────────────────
+// Written by triggers, so no code path can change a record without leaving a line.
+// Readable names for bulk item changes, set by setStates just before it writes.
+let itemLabels = new Map<string, string>();
+db.function('app_user_id', () => actor().id);
+db.function('app_user_name', () => actor().name);
+db.function('app_ip', () => actor().ip);
+db.function('app_now', () => Date.now());
+db.function('app_label', (id) => itemLabels.get(String(id)) ?? String(id));
+
+const LOG = 'INSERT INTO activity (at, user_id, user_name, ip, action, entity, entity_id, project_id, label, detail) SELECT app_now(), app_user_id(), app_user_name(), app_ip()';
+const trigger = (name: string, on: string, body: string) => db.exec(`DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} ${on} BEGIN ${body}; END;`);
+
+trigger('log_project_add', 'AFTER INSERT ON projects', `${LOG}, 'created', 'project', new.id, new.id, new.name, NULL`);
+trigger('log_project_del', 'AFTER DELETE ON projects', `${LOG}, 'deleted', 'project', old.id, old.id, old.name, NULL`);
+trigger(
+  'log_project_edit',
+  'AFTER UPDATE OF name, description, seed, settings ON projects WHEN old.name IS NOT new.name OR old.description IS NOT new.description OR old.seed IS NOT new.seed OR old.settings IS NOT new.settings',
+  `${LOG}, 'edited', 'project', new.id, new.id, new.name, CASE WHEN old.name IS NOT new.name THEN 'Renamed from ' || old.name ELSE 'Settings changed' END`,
+);
+trigger(
+  'log_project_archive',
+  'AFTER UPDATE OF archived_at ON projects WHEN (old.archived_at IS NULL) <> (new.archived_at IS NULL)',
+  `${LOG}, CASE WHEN new.archived_at IS NULL THEN 'restored' ELSE 'archived' END, 'project', new.id, new.id, new.name, NULL`,
+);
+trigger(
+  'log_project_run',
+  'AFTER UPDATE OF status ON projects WHEN old.status IS NOT new.status',
+  `${LOG}, CASE new.status WHEN 'running' THEN 'started analysis' WHEN 'done' THEN 'finished analysis' ELSE 'analysis stopped' END, 'project', new.id, new.id, new.name, new.error`,
+);
+trigger('log_item_add', 'AFTER INSERT ON item_state', `${LOG}, 'marked ' || new.state, new.kind, new.item_id, new.project_id, app_label(new.item_id), NULL`);
+trigger('log_item_edit', 'AFTER UPDATE OF state ON item_state WHEN old.state IS NOT new.state', `${LOG}, 'marked ' || new.state, new.kind, new.item_id, new.project_id, app_label(new.item_id), 'Was ' || old.state`);
+// deleting a project removes its item states too; that is one event, not thousands
+trigger('log_item_del', 'AFTER DELETE ON item_state WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'restored', old.kind, old.item_id, old.project_id, app_label(old.item_id), 'Was ' || old.state`);
+trigger('log_user_add', 'AFTER INSERT ON users', `${LOG}, 'created', 'user', new.id, NULL, new.name, new.email || ' as ' || new.role`);
+trigger('log_user_del', 'AFTER DELETE ON users', `${LOG}, 'deleted', 'user', old.id, NULL, old.name, old.email`);
+trigger(
+  'log_user_edit',
+  'AFTER UPDATE OF name, email, role, active, photo, notify, password_hash ON users',
+  [
+    `${LOG}, 'changed role', 'user', new.id, NULL, new.name, old.role || ' to ' || new.role WHERE old.role IS NOT new.role`,
+    `${LOG}, CASE new.active WHEN 1 THEN 'restored' ELSE 'archived' END, 'user', new.id, NULL, new.name, NULL WHERE old.active IS NOT new.active`,
+    `${LOG}, 'set password', 'user', new.id, NULL, new.name, NULL WHERE old.password_hash IS NOT new.password_hash`,
+    `${LOG}, 'edited', 'user', new.id, NULL, new.name, 'Profile details' WHERE old.name IS NOT new.name OR old.email IS NOT new.email OR old.photo IS NOT new.photo OR old.notify IS NOT new.notify`,
+  ].join('; '),
+);
+
+// A run that was interrupted by a restart can never finish; show it as failed, not as running forever.
+db.prepare(`UPDATE projects SET status = 'error', error = 'The analysis was interrupted. Run it again.' WHERE status = 'running'`).run();
+
+type Row = Record<string, unknown>;
+
+function toProject(r: Row): Project {
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    mode: r.mode as Project['mode'],
+    domain: r.domain as string,
+    seed: r.seed as string,
+    description: r.description as string,
+    settings: JSON.parse(r.settings as string) as ProjectSettings,
+    status: r.status as Project['status'],
+    error: (r.error as string) ?? null,
+    cost: r.cost as number,
+    createdAt: r.created_at as number,
+    updatedAt: r.updated_at as number,
+    analyzedAt: (r.analyzed_at as number) ?? null,
+    resultsOpenedAt: (r.results_opened_at as number) ?? null,
+    archivedAt: (r.archived_at as number) ?? null,
+  };
+}
+
+const q = {
+  list: db.prepare('SELECT * FROM projects ORDER BY updated_at DESC'),
+  get: db.prepare('SELECT * FROM projects WHERE id = ?'),
+  insert: db.prepare(
+    'INSERT INTO projects (id, name, mode, domain, seed, description, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ),
+  del: db.prepare('DELETE FROM projects WHERE id = ?'),
+  status: db.prepare('UPDATE projects SET status = ?, error = ?, updated_at = ? WHERE id = ?'),
+  finished: db.prepare(
+    `UPDATE projects SET status = 'done', error = NULL, cost = cost + ?, analyzed_at = ?, updated_at = ?, results_opened_at = NULL WHERE id = ?`,
+  ),
+  opened: db.prepare('UPDATE projects SET results_opened_at = ? WHERE id = ? AND results_opened_at IS NULL'),
+  settings: db.prepare('UPDATE projects SET name = ?, description = ?, seed = ?, settings = ?, updated_at = ? WHERE id = ?'),
+  archive: db.prepare('UPDATE projects SET archived_at = ? WHERE id = ?'),
+  putResult: db.prepare('INSERT INTO results (project_id, kind, json) VALUES (?, ?, ?) ON CONFLICT (project_id, kind) DO UPDATE SET json = excluded.json'),
+  getResult: db.prepare('SELECT json FROM results WHERE project_id = ? AND kind = ?'),
+  delPages: db.prepare('DELETE FROM pages WHERE project_id = ?'),
+  putPage: db.prepare('INSERT OR REPLACE INTO pages (project_id, url, json) VALUES (?, ?, ?)'),
+  getPages: db.prepare('SELECT json FROM pages WHERE project_id = ?'),
+  countPages: db.prepare('SELECT COUNT(*) AS n FROM pages WHERE project_id = ?'),
+  states: db.prepare('SELECT item_id, state FROM item_state WHERE project_id = ? AND kind = ?'),
+  putState: db.prepare(
+    'INSERT INTO item_state (project_id, kind, item_id, state, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, kind, item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at',
+  ),
+  delState: db.prepare('DELETE FROM item_state WHERE project_id = ? AND kind = ? AND item_id = ?'),
+  getVec: db.prepare('SELECT vec FROM embeddings WHERE key = ?'),
+  putVec: db.prepare('INSERT OR REPLACE INTO embeddings (key, vec) VALUES (?, ?)'),
+};
+
+export function tx<T>(fn: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// Parsed results are read far more often than written, so keep the latest ones in memory.
+const resultCache = new Map<string, unknown>();
+const CACHE_MAX = 24;
+
+export const store = {
+  listProjects: (): Project[] => (q.list.all() as Row[]).map(toProject),
+  getProject: (id: string): Project | null => {
+    const r = q.get.get(id) as Row | undefined;
+    return r ? toProject(r) : null;
+  },
+  createProject(p: Pick<Project, 'id' | 'name' | 'mode' | 'domain' | 'seed' | 'description' | 'settings'>): Project {
+    const now = Date.now();
+    q.insert.run(p.id, p.name, p.mode, p.domain, p.seed, p.description, JSON.stringify(p.settings), now, now);
+    return store.getProject(p.id)!;
+  },
+  updateProject(id: string, p: Pick<Project, 'name' | 'description' | 'seed' | 'settings'>): void {
+    q.settings.run(p.name, p.description, p.seed, JSON.stringify(p.settings), Date.now(), id);
+  },
+  deleteProject(id: string): void {
+    q.del.run(id);
+    for (const k of resultCache.keys()) if (k.startsWith(id + ':')) resultCache.delete(k);
+  },
+  setArchived(id: string, archived: boolean): void {
+    q.archive.run(archived ? Date.now() : null, id);
+  },
+  setStatus(id: string, status: Project['status'], error: string | null = null): void {
+    q.status.run(status, error, Date.now(), id);
+  },
+  markFinished(id: string, cost: number): void {
+    const now = Date.now();
+    q.finished.run(cost, now, now, id);
+  },
+  markOpened(id: string): boolean {
+    return Number(q.opened.run(Date.now(), id).changes) > 0;
+  },
+
+  putResults(projectId: string, results: Record<string, unknown>): void {
+    tx(() => {
+      for (const [kind, value] of Object.entries(results)) {
+        q.putResult.run(projectId, kind, JSON.stringify(value));
+        resultCache.set(`${projectId}:${kind}`, value);
+      }
+    });
+    while (resultCache.size > CACHE_MAX) resultCache.delete(resultCache.keys().next().value as string);
+  },
+  getResult<T>(projectId: string, kind: string): T | null {
+    const key = `${projectId}:${kind}`;
+    if (resultCache.has(key)) return resultCache.get(key) as T;
+    const r = q.getResult.get(projectId, kind) as { json: string } | undefined;
+    if (!r) return null;
+    const value = JSON.parse(r.json) as T;
+    resultCache.set(key, value);
+    while (resultCache.size > CACHE_MAX) resultCache.delete(resultCache.keys().next().value as string);
+    return value;
+  },
+
+  savePages(projectId: string, pages: PageRecord[]): void {
+    tx(() => {
+      q.delPages.run(projectId);
+      for (const p of pages) q.putPage.run(projectId, p.url, JSON.stringify(p));
+    });
+  },
+  loadPages: (projectId: string): PageRecord[] => (q.getPages.all(projectId) as { json: string }[]).map((r) => JSON.parse(r.json) as PageRecord),
+  countPages: (projectId: string): number => (q.countPages.get(projectId) as { n: number }).n,
+
+  getStates(projectId: string, kind: ItemKind): Map<string, ItemState> {
+    const m = new Map<string, ItemState>();
+    for (const r of q.states.all(projectId, kind) as { item_id: string; state: ItemState }[]) m.set(r.item_id, r.state);
+    return m;
+  },
+  setStates(projectId: string, kind: ItemKind, ids: string[], state: ItemState, labels: Map<string, string>): void {
+    const now = Date.now();
+    itemLabels = labels;
+    tx(() => {
+      for (const id of ids) {
+        if (state === 'open') q.delState.run(projectId, kind, id);
+        else q.putState.run(projectId, kind, id, state, now);
+      }
+    });
+  },
+
+  getVec(key: string): Float32Array | null {
+    const r = q.getVec.get(key) as { vec: Uint8Array } | undefined;
+    if (!r) return null;
+    // copy out of the driver's buffer so the view is aligned and owned
+    const bytes = new Uint8Array(r.vec);
+    return new Float32Array(bytes.buffer, 0, bytes.byteLength / 4);
+  },
+  putVecs(entries: { key: string; vec: Float32Array }[]): void {
+    if (!entries.length) return;
+    tx(() => {
+      for (const e of entries) q.putVec.run(e.key, new Uint8Array(e.vec.buffer, e.vec.byteOffset, e.vec.byteLength));
+    });
+  },
+};
