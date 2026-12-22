@@ -3,7 +3,7 @@
 import { ArrowRight, Check, Copy, RefreshCw, RotateCcw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { LEVEL_LABEL, can, fmt, invalidate, post, useApi, type Fix, type FixList, type Improvements, type ItemState, type Level, type LinkRow, type Project } from "@/lib/api";
+import { LEVEL_LABEL, can, fmt, invalidate, post, topicHref, useApi, type Fix, type FixList, type Improvements, type ItemState, type Level, type LinkRow, type Project } from "@/lib/api";
 import { useMe } from "./shell";
 import { STATE_TABS, listQuery, type Flash } from "./topics-view";
 import { BulkBar, Empty, ExternalUrl, Notice, Pager, Plate, Ring, SearchBox, Select, SelectAll, Stamp, TableSkeleton, Tabs, useSelection, useUrlState } from "./ui";
@@ -48,7 +48,7 @@ export function ScoreRing({ score, size = 76 }: { score: number; size?: number }
 }
 
 const Part = ({ title, side, children }: { title: string; side?: ReactNode; children: ReactNode }) => (
-  <section className="border-t border-line p-4">
+  <section className="border-t border-line p-[1.15rem]">
     <div className="flex min-h-8 items-center justify-between gap-3">
       <h3 className="font-bold">{title}</h3>
       {side}
@@ -65,11 +65,11 @@ export function Improve({ project, nodeId }: { project: Project; nodeId: string 
   const [message, setMessage] = useState<string | null>(null);
   if (!data)
     return error ? (
-      <div className="p-4">
+      <div className="p-[1.15rem]">
         <Notice tone="error">{error}</Notice>
       </div>
     ) : (
-      <div className="space-y-3 p-4" role="status">
+      <div className="space-y-3 p-[1.15rem]" role="status">
         <p className="text-ink-2">Opening the page and checking it…</p>
         {[0, 1, 2].map((i) => (
           <div key={i} className="skeleton h-16" />
@@ -82,7 +82,7 @@ export function Improve({ project, nodeId }: { project: Project; nodeId: string 
     const outline = [`Title: ${b.title}`, `H1: ${b.h1}`, `Address: ${b.url}`, "", ...b.sections.map((s) => `H2: ${s.heading}`), ...(b.questions.length ? ["", "Questions to answer:", ...b.questions.map((q) => `- ${q}`)] : [])].join("\n");
     return (
       <>
-        <div className="flex items-start justify-between gap-3 p-4">
+        <div className="flex items-start justify-between gap-3 p-[1.15rem]">
           <p className="max-w-[44ch] text-ink-2">There is no page for this topic yet. This is a plan for writing it.</p>
           <CopyButton text={outline} label="Copy plan" />
         </div>
@@ -125,7 +125,7 @@ export function Improve({ project, nodeId }: { project: Project; nodeId: string 
             </ul>
           </Part>
         )}
-        <p className="border-t border-line p-4 text-[0.8667rem] text-ink-2">Check that every section fits what you really offer before you write it.</p>
+        <p className="border-t border-line p-[1.15rem] text-[0.8667rem] text-ink-2">Check that every section fits what you really offer before you write it.</p>
       </>
     );
   }
@@ -162,7 +162,7 @@ export function Improve({ project, nodeId }: { project: Project; nodeId: string 
   );
   return (
     <>
-      <div className="flex items-center gap-4 p-4">
+      <div className="flex items-center gap-4 p-[1.15rem]">
         <ScoreRing score={data.score} />
         <div className="min-w-0 flex-1">
           <p className="font-semibold">{open.length ? `${open.length} ${open.length === 1 ? "thing" : "things"} to improve` : "Nothing left to fix here"}</p>
@@ -174,7 +174,7 @@ export function Improve({ project, nodeId }: { project: Project; nodeId: string 
         </button>
       </div>
       {message && (
-        <div className="px-4 pb-4">
+        <div className="px-[1.15rem] pb-[1.15rem]">
           <Notice tone="error">{message}</Notice>
         </div>
       )}
@@ -255,7 +255,7 @@ export function ImproveView({ project }: { project: Project }) {
     <div className="space-y-4">
       <section className="panel flex flex-wrap items-center gap-x-8 gap-y-2 px-[1.15rem] py-3.5" aria-label="Site score">
         <div className="flex items-center gap-4 py-1">
-          {data?.score != null ? <ScoreRing score={data.score} size={84} /> : <div className="skeleton size-[84px] !rounded-full" />}
+          {!data ? <div className="skeleton size-[84px] !rounded-full" /> : data.score != null && <ScoreRing score={data.score} size={84} />}
           <div className="max-w-[21rem]">
             <h3 className="panel-title">On-page score</h3>
             <p className="mt-0.5 text-[0.9rem] text-ink-2">{data ? `${data.clean} of ${data.checked} pages have nothing to fix.` : "Checking pages…"} From the crawl {fmt.ago(project.analyzedAt)}. Open a topic to check its page live.</p>
@@ -368,9 +368,9 @@ export function ImproveView({ project }: { project: Project }) {
                       </td>
                       <td className="num">
                         {f.nodeId ? (
-                          <button className="btn btn-sm" aria-label={`Open ${f.nodeTitle}`} onClick={() => set({ node: f.nodeId, panel: "improve" })}>
+                          <Link className="btn btn-sm" aria-label={`Open ${f.nodeTitle}`} href={`${topicHref(project.id, f.nodeId)}#improvements`}>
                             Open <ArrowRight />
-                          </button>
+                          </Link>
                         ) : (
                           <Link className="btn btn-sm" href={`/project?id=${project.id}&view=pages&q=${encodeURIComponent(f.url)}`}>
                             Page <ArrowRight />

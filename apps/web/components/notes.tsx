@@ -1,8 +1,9 @@
 "use client";
 
 import { Download, Pencil, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
-import { API, api, can, fmt, invalidate, post, useApi, type Note, type Paged, type Project } from "@/lib/api";
+import { API, api, can, fmt, invalidate, post, topicHref, useApi, type Note, type Paged, type Project } from "@/lib/api";
 import { useMe } from "./shell";
 import { Empty, Notice, Pager, Plate, SearchBox, TableSkeleton, Tabs, useUrlState } from "./ui";
 
@@ -36,7 +37,7 @@ export function NoteForm({ projectId, nodeId, placeholder }: { projectId: string
   );
 }
 
-export function NoteItem({ projectId, note, onTopic }: { projectId: string; note: Note; onTopic?: (id: string) => void }) {
+export function NoteItem({ projectId, note, named }: { projectId: string; note: Note; named?: boolean }) {
   const edit = can(useMe(), "editor");
   const [mode, setMode] = useState<"" | "edit" | "delete">("");
   const [body, setBody] = useState(note.body);
@@ -52,12 +53,12 @@ export function NoteItem({ projectId, note, onTopic }: { projectId: string; note
   }
   return (
     <li className="px-[1.15rem] py-3.5">
-      {onTopic && (
+      {named && (
         <p className="mb-1.5">
           {note.nodeId && note.nodeCode ? (
-            <button className="flex items-center gap-2 text-left font-semibold text-brand-deep hover:underline" onClick={() => onTopic(note.nodeId!)}>
+            <Link href={`${topicHref(projectId, note.nodeId)}#notes`} className="flex items-center gap-2 font-semibold text-brand-deep hover:underline">
               <Plate code={note.nodeCode} /> {note.nodeTitle}
-            </button>
+            </Link>
           ) : (
             <span className="font-semibold">{note.nodeTitle ? `${note.nodeTitle} (no longer on the map)` : "The whole map"}</span>
           )}
@@ -148,11 +149,11 @@ export function NotesView({ project }: { project: Project }) {
         {!data ? (
           <TableSkeleton rows={4} />
         ) : data.items.length === 0 ? (
-          <Empty title={get("q") ? `No note matches “${get("q")}”` : "No notes yet"}>{!get("q") && "Click a topic on the map and choose Add note, or write one here about the whole map."}</Empty>
+          <Empty title={get("q") ? `No note matches “${get("q")}”` : "No notes yet"}>{!get("q") && "Open any topic to write a note about it, or write one here about the whole map."}</Empty>
         ) : (
           <ul className="divide-y divide-line">
             {data.items.map((n) => (
-              <NoteItem key={n.id} projectId={project.id} note={n} onTopic={(node) => set({ node, panel: "notes" })} />
+              <NoteItem key={n.id} projectId={project.id} note={n} named />
             ))}
           </ul>
         )}

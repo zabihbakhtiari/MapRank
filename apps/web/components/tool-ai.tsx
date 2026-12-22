@@ -4,7 +4,7 @@ import { CircleCheck, CircleX, LoaderCircle, Minus } from "lucide-react";
 import { useState } from "react";
 import { fmt, useApi, type MapNode, type OverviewRun, type Project } from "@/lib/api";
 import { RunButton, ToolPage, TopicLink, usePoll, usePrices, useTool } from "./tool-kit";
-import { Empty, useUrlState } from "./ui";
+import { Empty } from "./ui";
 
 export function AiOverviewView({ project }: { project: Project }) {
   const tool = useTool<OverviewRun>(project, "overview");
@@ -76,7 +76,6 @@ function Fact({ tone, label, value }: { tone: "good" | "bad" | "wait" | "none"; 
 }
 
 function Result({ project, query, d, at }: { project: Project; query: string; d: OverviewRun; at: number }) {
-  const { set } = useUrlState();
   const own = (domain: string) => d.own !== null && (domain === d.own || domain.endsWith(`.${d.own}`));
   const waiting = d.pending && d.citedAt === null;
   return (
@@ -93,7 +92,7 @@ function Result({ project, query, d, at }: { project: Project; query: string; d:
           <div className="bg-surface p-[1.15rem]">
             <dt className="text-[0.8667rem] text-ink-2">Topic on your map</dt>
             <dd className="mt-0.5">
-              <TopicLink topic={d.topic} onOpen={(node) => set({ node, panel: "improve" })} />
+              <TopicLink projectId={project.id} topic={d.topic} />
             </dd>
           </div>
         </dl>

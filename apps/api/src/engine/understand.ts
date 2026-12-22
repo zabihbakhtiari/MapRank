@@ -2,7 +2,7 @@ import type { PageRecord, ProjectSettings, SiteContext } from '../types.ts';
 import { contentTokens, ngrams, normalizeKeyword, tokens } from './text.ts';
 
 const TITLE_SEP = /\s+[|–—·•»:-]\s+|\s*[|»•]\s*/;
-const UTILITY_PATH = /(?:^|\/)(?:contact|contact-us|about|about-us|privacy|privacy-policy|terms|terms-of-service|terms-and-conditions|cookie|cookies|cookie-policy|legal|disclaimer|sitemap|html-sitemap|careers|jobs|thank-you|thanks|404|login|account|cart|checkout|wishlist|refund-policy|returns|shipping-policy|accessibility|imprint|unsubscribe|search)(?:\/|$)|(?:^|\/)(?:tag|tags|author|authors)\//i;
+const UTILITY_PATH = /(?:^|\/)(?:contact|contact-us|about|about-us|privacy|privacy-policy|terms|terms-of-service|terms-of-use|terms-and-conditions|cookie|cookies|cookie-policy|legal|disclaimer|sitemap|html-sitemap|careers|jobs|thank-you|thanks|404|login|account|cart|checkout|wishlist|refund-policy|returns|shipping-policy|accessibility|imprint|unsubscribe|search)(?:\/|$)|(?:^|\/)(?:tag|tags|author|authors)\//i;
 
 export interface Understanding {
   context: SiteContext;

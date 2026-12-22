@@ -104,7 +104,7 @@ export function MergesView({ project }: ViewProps) {
                             </td>
                             <td className="py-2 text-right">{fmt.num(p.wordCount)}</td>
                             <td className="py-2 text-right">{fmt.num(p.inlinks)}</td>
-                            <td className="py-2 text-right">{p.rankedKeywords ? `${p.rankedKeywords} keywords` : "–"}</td>
+                            <td className="py-2 text-right">{p.rankedKeywords ? `${p.rankedKeywords} ${p.rankedKeywords === 1 ? "keyword" : "keywords"}` : "–"}</td>
                           </tr>
                         ))}
                       </tbody>

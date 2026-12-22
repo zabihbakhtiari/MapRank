@@ -60,14 +60,17 @@ interface Query {
   factor: number;
 }
 
-function plan(seeds: string[]): Query[] {
+/** What customers add to the name of a service. "Ideas", "checklist" and "tools" only bring noise here. */
+const SERVICE_SUFFIXES = ['near me', 'cost', 'price', 'prices', 'for', 'with', 'without', 'vs', 'reviews', 'services', 'company', '24 hour', 'open now', 'same day', 'emergency'];
+
+function plan(seeds: string[], service: boolean): Query[] {
   const out: Query[] = [];
   seeds.forEach((seed, i) => {
     const main = i === 0;
     out.push({ seed, q: seed, provider: 'google', factor: 1 }, { seed, q: seed, provider: 'bing', factor: 0.8 }, { seed, q: seed, provider: 'duckduckgo', factor: 0.7 });
     out.push({ seed, q: seed + ' ', provider: 'google', factor: 0.9 });
     for (const w of main ? QUESTIONS : SHORT_QUESTIONS) out.push({ seed, q: `${w} ${seed}`, provider: 'google', factor: 0.7 });
-    for (const w of main ? SUFFIXES : SHORT_SUFFIXES) out.push({ seed, q: `${seed} ${w}`, provider: 'google', factor: 0.6 });
+    for (const w of service ? SERVICE_SUFFIXES.slice(0, main ? undefined : 8) : main ? SUFFIXES : SHORT_SUFFIXES) out.push({ seed, q: `${seed} ${w}`, provider: 'google', factor: 0.6 });
     if (main) {
       for (const w of PREFIXES) out.push({ seed, q: `${w} ${seed}`, provider: 'google', factor: 0.6 });
       for (const c of 'abcdefghijklmnopqrstuvwxyz') out.push({ seed, q: `${seed} ${c}`, provider: 'google', factor: 0.4 });
@@ -87,8 +90,8 @@ export interface ExpandResult {
  * Free keyword expansion from Google, Bing and DuckDuckGo autocomplete.
  * No key needed. Position in the suggestion list is used as a popularity signal.
  */
-export async function expandKeywords(seeds: string[], market: Market, onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<ExpandResult> {
-  const queries = plan(seeds);
+export async function expandKeywords(seeds: string[], market: Market, onProgress?: (done: number, total: number) => void, signal?: AbortSignal, service = false): Promise<ExpandResult> {
+  const queries = plan(seeds, service);
   // Search engines sometimes answer with a broader or corrected phrase. Keep a suggestion only if it
   // still contains every meaningful word of the seed, in any order ("how to train a puppy" is fine).
   const seedStems = new Map(seeds.map((s) => [s, [...new Set(stems(s))]]));

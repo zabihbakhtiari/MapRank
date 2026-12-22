@@ -75,6 +75,14 @@ export const mail = {
       button: { label: 'Open the map', path: `/project?id=${project.id}` },
       footer: 'You can turn these emails off on your profile page.',
     }),
+  alertDigest: (to: string, name: string, count: number, lines: string[]) =>
+    send({
+      to,
+      subject: count === 1 ? 'One new alert in MapRank' : `${count} new alerts in MapRank`,
+      lines: [`Hi ${name},`, 'This is what monitoring found since your last email.', ...lines],
+      button: { label: 'Open the alerts', path: '/monitor?view=alerts' },
+      footer: 'You can turn these emails off on your profile page. How often they come is set for each project in the monitoring settings.',
+    }),
 };
 
 let status: { at: number; ok: boolean } = { at: 0, ok: false };

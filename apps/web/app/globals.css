@@ -40,9 +40,15 @@
   --i-tran: #159a5b;
   --i-navi: #8a55d7;
 
+  /* chart lines and columns: every pair stays apart for colour-blind readers */
+  --s1: #0b7d57;
+  --s2: #3b7ae0;
+  --s3: #cf8f00;
+  --s4: #7a2f8f;
+
   --radius: 9px;
-  --card: 16px;
-  --shadow-card: 0 1px 2px oklch(0.25 0.03 175 / 0.05), 0 6px 18px -10px oklch(0.25 0.03 175 / 0.14);
+  --card: 14px;
+  --shadow-card: 0 1px 2px oklch(0.25 0.03 175 / 0.05);
   --shadow: 0 2px 6px oklch(0.25 0.03 175 / 0.07), 0 24px 48px -20px oklch(0.25 0.03 175 / 0.35);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -186,7 +192,7 @@ body {
   .panel {
     background: var(--surface);
     border-radius: var(--card);
-    box-shadow: var(--shadow-card), 0 0 0 1px oklch(0.25 0.03 175 / 0.045);
+    box-shadow: var(--shadow-card), 0 0 0 1px var(--line);
   }
   .panel-head {
     display: flex;
@@ -194,14 +200,14 @@ body {
     align-items: center;
     justify-content: space-between;
     gap: 0.6rem 1rem;
-    padding: 0.95rem 1.15rem;
+    padding: 0.8rem 1.15rem;
     border-bottom: 1px solid var(--line);
   }
   .panel-title {
     font-family: var(--font-display);
     font-size: 1.0667rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-weight: 600;
+    letter-spacing: -0.015em;
   }
   .slab {
     border: 1px solid var(--line);
@@ -217,6 +223,11 @@ body {
     .page {
       padding-inline: 1.6rem;
     }
+  }
+  /* An opened item is a page of its own: the list it came from waits out of sight. */
+  :has(> .detail) > :not(.detail),
+  .page:has(.detail) > .view-head {
+    display: none !important;
   }
   /* Cards on top of each other; the last one takes up what is left of the row. */
   .stack {
@@ -415,6 +426,51 @@ body {
     background: var(--weak-wash);
     color: oklch(0.43 0.1 65);
   }
+  /* filters above a list: a row on wide screens, two even columns on a phone */
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .tab-strip {
+    min-width: 0;
+  }
+  @media (width < 40rem) {
+    .tools {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .tools > :is(select, .btn) {
+      width: 100% !important;
+      margin-left: 0;
+    }
+    .tools > select {
+      padding-right: 0.5rem;
+      text-overflow: ellipsis;
+    }
+    .tools > :is(div, span, label) {
+      grid-column: 1 / -1;
+    }
+    .tab-strip {
+      width: calc(100% + 2.3rem);
+      margin-inline: -1.15rem;
+      padding-inline: 1.15rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+      mask-image: linear-gradient(to right, black calc(100% - 2.5rem), transparent);
+    }
+    .tab-strip [role="tablist"] {
+      flex-wrap: nowrap;
+      width: max-content;
+      padding-right: 2rem;
+    }
+  }
+  .chip-info {
+    border-color: transparent;
+    background: color-mix(in oklab, var(--i-info) 11%, white);
+    color: color-mix(in oklab, var(--i-info) 68%, black);
+  }
   .chip-gap {
     border-color: transparent;
     background: var(--gap-wash);
@@ -536,9 +592,6 @@ body {
     background: linear-gradient(90deg, var(--sunken) 0%, oklch(0.935 0.009 165) 50%, var(--sunken) 100%);
     background-size: 200% 100%;
     animation: shimmer 1.4s linear infinite;
-  }
-  .drawer {
-    animation: slide-in 240ms var(--ease);
   }
   .pop {
     animation: pop 160ms var(--ease);
@@ -900,12 +953,6 @@ body {
 @keyframes shimmer {
   to {
     background-position: -200% 0;
-  }
-}
-@keyframes slide-in {
-  from {
-    transform: translateX(20px);
-    opacity: 0;
   }
 }
 @keyframes pop {

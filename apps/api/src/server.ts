@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply } from 'fastify';
 import { registerAuth } from './auth.ts';
-import { BUDGETS, PORT, TOOL_PRICES, estimateCost } from './config.ts';
+import { BUDGETS, LEVELS, MAX, PORT, TOOL_PRICES, estimateCost, estimateFor } from './config.ts';
 import { store, tx } from './db.ts';
 import { dfsConfigured } from './engine/dataforseo.ts';
 import { embedderStatus, warmEmbedder } from './engine/embed.ts';
@@ -9,12 +9,24 @@ import { cancel, isRunning, lastEvent, startAnalysis, subscribe } from './jobs.t
 import { ADMIN, VIEWER, byTab, notFound, paged, sendCsv, withState, type Cell, type Query } from './lists.ts';
 import { mailStatus } from './mail.ts';
 import { credit, fixLabels, pageDetail, registerTools, siteFixes } from './tools.ts';
+import { registerMonitor } from './monitor/routes.ts';
+import { hasResearch } from './engine/pipeline.ts';
+import { ACTION_LABELS, CONFIDENCE_LABELS, GAP_LABELS } from './engine/decide.ts';
+import { mostSearched } from './engine/map.ts';
+import { registerDashboard } from './dashboard.ts';
+import { auditOf, orderProblem, registerResearch, researchExport } from './research.ts';
+import { limitProblem, readSettings } from './settings.ts';
+import { mapOf, volumePlaces } from './topics.ts';
+import { stopJobs } from './monitor/scheduler.ts';
 import { MARKETS, type Budget, type ItemKind, type ItemState, type LinkSuggestion, type MapNode, type MergeSuggestion, type PageSummary, type Project, type ProjectSettings, type Summary } from './types.ts';
 
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
 // The browser only ever talks to the web app, which forwards /api to this server. No CORS on purpose.
 registerAuth(app);
 registerTools(app);
+registerResearch(app);
+registerDashboard(app);
+registerMonitor(app);
 
 function cleanDomain(raw: string): string {
   const s = raw.trim().replace(/\s+/g, '');
@@ -27,23 +39,6 @@ function cleanDomain(raw: string): string {
   }
 }
 
-function readSettings(input: Partial<ProjectSettings> | undefined, prev?: ProjectSettings): ProjectSettings {
-  const s = input ?? {};
-  const budget = (Object.keys(BUDGETS) as Budget[]).includes(s.budget as Budget) ? (s.budget as Budget) : prev?.budget ?? (dfsConfigured() ? 'lean' : 'free');
-  return {
-    maxPages: Math.min(5000, Math.max(10, Math.round(Number(s.maxPages ?? prev?.maxPages ?? 1000)) || 1000)),
-    market: s.market && MARKETS[s.market] ? s.market : prev?.market ?? 'us',
-    budget,
-    autocomplete: typeof s.autocomplete === 'boolean' ? s.autocomplete : prev?.autocomplete ?? true,
-    centralEntity: String(s.centralEntity ?? prev?.centralEntity ?? '').trim().slice(0, 80),
-    sourceContext: String(s.sourceContext ?? prev?.sourceContext ?? '').trim().slice(0, 600),
-    subtopics: (Array.isArray(s.subtopics) ? s.subtopics : prev?.subtopics ?? [])
-      .map((x) => String(x).trim())
-      .filter(Boolean)
-      .slice(0, 12),
-  };
-}
-
 function projectView(p: Project) {
   const summary = store.getResult<Summary>(p.id, 'summary');
   return {
@@ -54,7 +49,10 @@ function projectView(p: Project) {
     counts: summary?.counts ?? null,
     coverage: summary?.coverage ?? null,
     progress: isRunning(p.id) ? lastEvent(p.id) : null,
-    estimatedCost: estimateCost(p.settings.budget, p.mode),
+    estimatedCost: estimateFor(p.settings, p.mode),
+    // a map can be made again from what was saved, at no cost
+    hasResearch: hasResearch(p.id),
+    checkedMap: summary !== null && summary.quality !== undefined,
     hasCrawl: p.mode === 'existing' && store.countPages(p.id) > 0,
   };
 }
@@ -68,6 +66,8 @@ app.get('/health', async () => {
     mail: await mailStatus(),
     markets: Object.entries(MARKETS).map(([key, m]) => ({ key, label: m.label })),
     tools: TOOL_PRICES,
+    levels: LEVELS,
+    max: MAX,
     budgets: (Object.keys(BUDGETS) as Budget[]).map((key) => ({ key, existing: estimateCost(key, 'existing'), fresh: estimateCost(key, 'new'), limits: BUDGETS[key] })),
   };
 });
@@ -95,7 +95,11 @@ app.post('/projects/bulk', ADMIN, async (req, reply) => {
   const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x): x is string => typeof x === 'string' && store.getProject(x) !== null).slice(0, 500);
   if (!['archive', 'restore', 'delete'].includes(action)) return reply.code(400).send({ error: 'Unknown action.' });
   if (!ids.length) return reply.code(400).send({ error: 'Nothing selected.' });
-  if (action !== 'restore') for (const id of ids) cancel(id);
+  if (action !== 'restore')
+    for (const id of ids) {
+      cancel(id);
+      stopJobs(id, 'The project was archived');
+    }
   tx(() => {
     for (const id of ids) {
       if (action === 'delete') store.deleteProject(id);
@@ -112,8 +116,14 @@ app.post('/projects', async (req, reply) => {
   const seed = String(b.seed ?? '').trim().slice(0, 80);
   if (mode === 'existing' && !domain) return reply.code(400).send({ error: 'Enter a valid website address, for example example.com.' });
   if (mode === 'new' && seed.length < 2) return reply.code(400).send({ error: 'Enter the main topic of the new site.' });
+  const limit = limitProblem(b.settings);
+  if (limit) return reply.code(400).send({ error: limit });
   const settings = readSettings(b.settings);
   if (mode === 'new' && !settings.centralEntity) settings.centralEntity = seed;
+  if (b.start !== false) {
+    const stop = await orderProblem(settings, mode, { reuse: false, recrawl: true, confirm: b.confirm === true });
+    if (stop) return reply.code(stop.code).send(stop.body);
+  }
   const name = String(b.name ?? '').trim().slice(0, 80) || (mode === 'existing' ? new URL(domain).host.replace(/^www\./, '') : seed);
   const project = store.createProject({ id: randomUUID().slice(0, 8), name, mode, domain, seed, description: String(b.description ?? '').trim().slice(0, 800), settings });
   if (b.start !== false) startAnalysis(project.id, true);
@@ -130,6 +140,8 @@ app.patch<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
   const p = store.getProject(req.params.id);
   if (!p) return notFound(reply);
   const b = (req.body ?? {}) as Record<string, any>;
+  const limit = limitProblem(b.settings);
+  if (limit) return reply.code(400).send({ error: limit });
   store.updateProject(p.id, {
     name: String(b.name ?? p.name).trim().slice(0, 80) || p.name,
     description: String(b.description ?? p.description).trim().slice(0, 800),
@@ -142,6 +154,7 @@ app.patch<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
 app.delete<{ Params: { id: string } }>('/projects/:id', ADMIN, async (req, reply) => {
   if (!store.getProject(req.params.id)) return notFound(reply);
   cancel(req.params.id);
+  stopJobs(req.params.id, 'The project was deleted');
   store.deleteProject(req.params.id);
   return { ok: true };
 });
@@ -150,8 +163,11 @@ app.post<{ Params: { id: string } }>('/projects/:id/analyze', async (req, reply)
   const p = store.getProject(req.params.id);
   if (!p) return notFound(reply);
   if (isRunning(p.id)) return reply.code(409).send({ error: 'An analysis is already running for this project.' });
-  const b = (req.body ?? {}) as { recrawl?: boolean };
-  startAnalysis(p.id, b.recrawl !== false);
+  const b = (req.body ?? {}) as { recrawl?: boolean; reuse?: boolean; confirm?: boolean };
+  if (b.reuse && !hasResearch(p.id)) return reply.code(400).send({ error: 'No keywords are saved for this project yet. Run the full research once.' });
+  const stop = await orderProblem(p.settings, p.mode, { reuse: b.reuse === true, recrawl: b.recrawl !== false, confirm: b.confirm === true });
+  if (stop) return reply.code(stop.code).send(stop.body);
+  startAnalysis(p.id, b.recrawl !== false, b.reuse === true);
   return { ok: true };
 });
 
@@ -197,16 +213,18 @@ function itemLabels(projectId: string, kind: ItemKind, ids: string[]): Map<strin
   const wanted = new Set(ids);
   const pairs: [string, string][] =
     kind === 'topic'
-      ? (store.getResult<MapNode[]>(projectId, 'map') ?? []).map((n) => [n.id, `${n.code} ${n.title}`])
+      ? mapOf(projectId).map((n) => [n.id, `${n.code} ${n.title}`])
       : kind === 'link'
         ? (store.getResult<LinkSuggestion[]>(projectId, 'links') ?? []).map((l) => [l.id, `${l.fromTitle} to ${l.toTitle}`])
-        : (store.getResult<MergeSuggestion[]>(projectId, 'merges') ?? []).map((m) => [m.id, m.keepTitle]);
+        : kind === 'merge'
+          ? (store.getResult<MergeSuggestion[]>(projectId, 'merges') ?? []).map((m) => [m.id, m.keepTitle])
+          : ids.map((id) => [id, id]);
   return new Map(pairs.filter(([id]) => wanted.has(id)));
 }
 
 app.get<{ Params: { id: string } }>('/projects/:id/map', async (req, reply) => {
-  const nodes = store.getResult<MapNode[]>(req.params.id, 'map');
-  if (!nodes) return notFound(reply, 'Map');
+  const nodes = mapOf(req.params.id);
+  if (!nodes.length) return notFound(reply, 'Map');
   const states = store.getStates(req.params.id, 'topic');
   const notes = new Map<string, number>();
   for (const n of store.notes(req.params.id)) if (n.nodeId) notes.set(n.nodeId, (notes.get(n.nodeId) ?? 0) + 1);
@@ -221,33 +239,36 @@ app.get<{ Params: { id: string } }>('/projects/:id/map', async (req, reply) => {
 // Open work in each queue, with the first few items, for the overview.
 app.get<{ Params: { id: string } }>('/projects/:id/queues', async (req, reply) => {
   const id = req.params.id;
-  const nodes = store.getResult<MapNode[]>(id, 'map');
-  if (!nodes) return notFound(reply, 'Map');
+  const nodes = mapOf(id);
+  if (!nodes.length) return notFound(reply, 'Map');
   const open = <T extends { state: ItemState }>(xs: T[]) => xs.filter((x) => x.state === 'open');
   const topics = open(withState(id, 'topic', nodes.filter((n) => n.level !== 'root')).live);
-  const write = topics.filter((n) => n.status === 'gap').sort((a, b) => b.priority - a.priority);
-  const improve = topics.filter((n) => n.status === 'weak').sort((a, b) => b.priority - a.priority);
+  const write = topics.filter((n) => n.needs === 'write').sort((a, b) => b.priority - a.priority);
+  const check = topics.filter((n) => n.needs === 'check').sort((a, b) => b.priority - a.priority);
+  const improve = topics.filter((n) => n.needs === 'improve').sort((a, b) => b.priority - a.priority);
   const links = open(withState(id, 'link', store.getResult<LinkSuggestion[]>(id, 'links') ?? []).live);
   const merges = open(withState(id, 'merge', store.getResult<MergeSuggestion[]>(id, 'merges') ?? []).live);
-  const brief = (n: MapNode) => ({ id: n.id, code: n.code, title: n.title, volume: n.volume, priority: n.priority });
+  const brief = (n: MapNode) => ({ id: n.id, code: n.code, title: n.title, volume: n.volume, ...(n.local !== undefined ? { local: n.local } : {}), priority: n.priority, action: n.advice?.action ?? null, review: n.advice?.review ?? null });
   const fixes = siteFixes(id);
   const todo = open(fixes.live);
   const notes = store.notes(id);
   return {
     write: { open: write.length, next: write.slice(0, 8).map(brief) },
+    check: { open: check.length, next: check.slice(0, 5).map(brief) },
     improve: { open: improve.length, next: improve.slice(0, 5).map(brief) },
     links: { open: links.length, next: links.slice(0, 5).map((l) => ({ id: l.id, fromCode: l.fromCode, toCode: l.toCode, fromTitle: l.fromTitle, toTitle: l.toTitle, anchor: l.anchor })) },
     merges: { open: merges.length, next: merges.slice(0, 5).map((m) => ({ id: m.id, action: m.action, keepTitle: m.keepTitle, count: m.pages.length })) },
     fixes: { open: todo.length, score: fixes.score, next: todo.slice(0, 5).map((f) => ({ id: f.id, title: f.title, pageTitle: f.pageTitle, url: f.url, nodeId: f.nodeId, nodeCode: f.nodeCode, level: f.level })) },
     notes: { total: notes.length, next: notes.slice(0, 8) },
+    places: volumePlaces(id),
   };
 });
 
 // Distributions for the overview charts.
 app.get<{ Params: { id: string } }>('/projects/:id/stats', async (req, reply) => {
   const id = req.params.id;
-  const nodes = store.getResult<MapNode[]>(id, 'map');
-  if (!nodes) return notFound(reply, 'Map');
+  const nodes = mapOf(id);
+  if (!nodes.length) return notFound(reply, 'Map');
   const { live } = withState(id, 'topic', nodes.filter((n) => n.level !== 'root'));
   const pages = store.getResult<PageSummary[]>(id, 'pages') ?? [];
   const links = withState(id, 'link', store.getResult<LinkSuggestion[]>(id, 'links') ?? []);
@@ -270,9 +291,9 @@ app.get<{ Params: { id: string } }>('/projects/:id/stats', async (req, reply) =>
 });
 
 app.get<{ Params: { id: string; nodeId: string } }>('/projects/:id/topics/:nodeId', async (req, reply) => {
-  const nodes = store.getResult<MapNode[]>(req.params.id, 'map');
-  const node = nodes?.find((n) => n.id === req.params.nodeId);
-  if (!nodes || !node) return notFound(reply, 'Topic');
+  const nodes = mapOf(req.params.id);
+  const node = nodes.find((n) => n.id === req.params.nodeId);
+  if (!node) return notFound(reply, 'Topic');
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const brief = (id: string) => {
     const n = byId.get(id);
@@ -285,19 +306,30 @@ app.get<{ Params: { id: string; nodeId: string } }>('/projects/:id/topics/:nodeI
     linkFrom: node.linkFrom.map(brief).filter(Boolean),
     linkTo: node.linkTo.map(brief).filter(Boolean),
     ...pageDetail(req.params.id, node),
+    places: volumePlaces(req.params.id),
+    checks: auditOf(store.getProject(req.params.id)!, node.id),
+    hasSite: store.countPages(req.params.id) > 0,
+    labels: { action: ACTION_LABELS, gap: GAP_LABELS, confidence: CONFIDENCE_LABELS },
   };
 });
 
 app.get<{ Params: { id: string }; Querystring: Query }>('/projects/:id/topics', async (req, reply) => {
-  const nodes = store.getResult<MapNode[]>(req.params.id, 'map');
-  if (!nodes) return notFound(reply, 'Map');
+  const nodes = mapOf(req.params.id);
+  if (!nodes.length) return notFound(reply, 'Map');
   const q = req.query;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const { live, tabs } = withState(req.params.id, 'topic', nodes.filter((n) => n.level !== 'root'));
   const totals = { gap: 0, weak: 0, covered: 0 };
-  for (const n of live) totals[n.status]++;
+  const needs = { write: 0, improve: 0, check: 0, none: 0 };
+  for (const n of live) {
+    totals[n.status]++;
+    needs[n.needs]++;
+  }
   let items = byTab(live, q.tab);
   if (q.status) items = items.filter((n) => n.status === q.status);
+  if (q.needs) items = items.filter((n) => n.needs === q.needs);
+  if (q.action) items = items.filter((n) => n.advice?.action === q.action);
+  if (q.band) items = items.filter((n) => n.band === Number(q.band));
   if (q.section) items = items.filter((n) => n.section === q.section);
   if (q.intent) items = items.filter((n) => n.intent === q.intent);
   if (q.level) items = items.filter((n) => n.level === q.level);
@@ -305,8 +337,9 @@ app.get<{ Params: { id: string }; Querystring: Query }>('/projects/:id/topics', 
   const needle = (q.q ?? '').trim().toLowerCase();
   if (needle) items = items.filter((n) => n.title.toLowerCase().includes(needle) || (n.matchedUrl ?? '').toLowerCase().includes(needle) || n.keywords.some((k) => k.kw.includes(needle)));
   const sort = q.sort ?? 'priority';
+  const bySearches = mostSearched(items);
   items = [...items].sort((a, b) =>
-    sort === 'volume' ? (b.volume ?? -1) - (a.volume ?? -1) : sort === 'kd' ? (a.kd ?? 101) - (b.kd ?? 101) : sort === 'title' ? a.title.localeCompare(b.title) : b.priority - a.priority,
+    sort === 'volume' ? bySearches(a, b) : sort === 'kd' ? (a.kd ?? 101) - (b.kd ?? 101) : sort === 'title' ? a.title.localeCompare(b.title) : b.priority - a.priority,
   );
   // someone searching usually means the topic itself, not one of its keywords
   if (needle) items = [...items].sort((a, b) => Number(b.title.toLowerCase().includes(needle)) - Number(a.title.toLowerCase().includes(needle)));
@@ -316,6 +349,8 @@ app.get<{ Params: { id: string }; Querystring: Query }>('/projects/:id/topics', 
     items: page.items.map((n) => ({ ...n, keywords: n.keywords.slice(0, 6), pillarTitle: n.level === 'pillar' ? n.title : byId.get(n.parentId ?? '')?.title ?? '' })),
     tabs,
     totals,
+    needs,
+    places: volumePlaces(req.params.id),
     pillars: nodes.filter((n) => n.level === 'pillar').map((n) => ({ id: n.id, title: n.title, code: n.code, zone: n.zone })),
   };
 });
@@ -374,8 +409,8 @@ app.get<{ Params: { id: string }; Querystring: Query }>('/projects/:id/pages', a
 app.post<{ Params: { id: string } }>('/projects/:id/state', async (req, reply) => {
   if (!store.getProject(req.params.id)) return notFound(reply);
   const b = (req.body ?? {}) as { kind?: ItemKind; ids?: string[]; state?: ItemState };
-  if (!b.kind || !['topic', 'link', 'merge', 'fix'].includes(b.kind)) return reply.code(400).send({ error: 'Unknown item kind.' });
-  if (!b.state || !['open', 'done', 'dismissed', 'deleted'].includes(b.state)) return reply.code(400).send({ error: 'Unknown state.' });
+  if (!b.kind || !['topic', 'link', 'merge', 'fix', 'keyword', 'rival'].includes(b.kind)) return reply.code(400).send({ error: 'Unknown item kind.' });
+  if (!b.state || !['open', 'done', 'dismissed', 'deleted', ...(b.kind === 'rival' ? ['starred'] : [])].includes(b.state)) return reply.code(400).send({ error: 'Unknown state.' });
   const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x) => typeof x === 'string').slice(0, 5000);
   if (!ids.length) return reply.code(400).send({ error: 'Nothing selected.' });
   store.setStates(req.params.id, b.kind, ids, b.state, itemLabels(req.params.id, b.kind, ids));
@@ -389,14 +424,14 @@ app.get<{ Params: { id: string; kind: string } }>('/projects/:id/export/:kind', 
   if (!project) return notFound(reply);
   let rows: Cell[][] | null = null;
   if (kind === 'topics') {
-    const nodes = store.getResult<MapNode[]>(id, 'map');
-    if (nodes) {
+    const nodes = mapOf(id);
+    if (nodes.length) {
       const byId = new Map(nodes.map((n) => [n.id, n]));
       const states = store.getStates(id, 'topic');
-      rows = [['Level', 'Section', 'Pillar', 'Topic', 'Primary keyword', 'Suggested URL', 'Intent', 'Page type', 'Status', 'Existing URL', 'Match', 'Search volume', 'Difficulty', 'Priority', 'Keywords', 'Your status']];
+      rows = [['Level', 'Section', 'Pillar', 'Topic', 'Primary keyword', 'Suggested URL', 'Intent', 'Page type', 'Status', 'Existing URL', 'Match', `Searches a month, ${volumePlaces(id).wide ?? MARKETS[project.settings.market]?.label ?? 'country'}`, 'Difficulty', 'Priority', 'What to do', 'Why', 'Confidence', 'Keywords', 'Your status']];
       for (const n of nodes) {
         if (states.get(n.id) === 'deleted') continue;
-        rows.push([n.level, n.section, n.level === 'cluster' ? byId.get(n.parentId ?? '')?.title : n.title, n.title, n.primaryKeyword, n.slug, n.intent, n.pageType, n.status, n.matchedUrl, n.matchScore, n.volume, n.kd, n.priority, n.keywords.map((k) => k.kw).join(' | '), states.get(n.id) ?? 'open']);
+        rows.push([n.level, n.section, n.level === 'cluster' ? byId.get(n.parentId ?? '')?.title : n.title, n.title, n.primaryKeyword, n.slug, n.intent, n.pageType, n.status, n.matchedUrl, n.matchScore, n.volume ?? 'Volume unavailable', n.kd, n.priority, n.advice ? ACTION_LABELS[n.advice.action] : null, n.advice?.reason, n.advice ? CONFIDENCE_LABELS[n.advice.confidence] : null, n.keywords.map((k) => k.kw).join(' | '), states.get(n.id) ?? 'open']);
       }
     }
   } else if (kind === 'links') {
@@ -426,6 +461,7 @@ app.get<{ Params: { id: string; kind: string } }>('/projects/:id/export/:kind', 
   } else if (kind === 'notes') {
     rows = [['Topic', 'Note', 'By', 'Written'], ...store.notes(id).map((n) => [n.nodeTitle || 'The whole map', n.body, n.user, new Date(n.createdAt).toISOString()])];
   }
+  rows ??= researchExport(project, kind);
   if (!rows) return notFound(reply, 'Export');
   return sendCsv(reply, `${project.name}-${kind}`, rows);
 });

@@ -1,8 +1,9 @@
 "use client";
 
 import { Check, ChevronLeft, ChevronRight, Gauge, NotebookPen } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref, type RefObject } from "react";
-import { STATUS_LABEL, fmt, zoneColor, type MapNode } from "@/lib/api";
+import { STATUS_LABEL, fmt, searches, topicHref, zoneColor, type MapNode } from "@/lib/api";
 import type { MapHandle } from "./map-3d";
 import { Plate, StatusDot } from "./ui";
 
@@ -83,19 +84,19 @@ function firstOpen(t: Tree): Set<string> {
 }
 
 interface Props {
+  projectId: string;
   nodes: MapNode[];
   selected: string;
   dim: (n: MapNode) => boolean;
-  onPick: (id: string, panel?: "improve" | "notes") => void;
-  /** Width of the panel that covers the right side while a topic is open. */
-  rightRem: number;
+  /** Nothing stays chosen when its branch is closed. */
+  onClear: () => void;
   /** The buttons that float over the bottom edge. */
   bars: RefObject<HTMLElement | null>;
   label: string;
   ref: Ref<MindHandle>;
 }
 
-export function MapMind({ nodes, selected, dim, onPick, rightRem, bars, label, ref }: Props) {
+export function MapMind({ projectId, nodes, selected, dim, onClear, bars, label, ref }: Props) {
   const tree = useMemo(() => grow(nodes), [nodes]);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => firstOpen(tree));
@@ -139,7 +140,7 @@ export function MapMind({ nodes, selected, dim, onPick, rightRem, bars, label, r
   const camGoal = useRef<Camera>({ x: 0, y: 0, k: 1 });
   const raf = useRef(0);
   const list = useRef<Item[]>(items);
-  const props = useRef({ rightRem, onPick, bars, selected });
+  const props = useRef({ bars, selected });
   /** How far the columns are pulled apart, so a wide screen is filled. */
   const stretch = useRef(1);
   /** What the camera should do once the next arrangement is known. */
@@ -196,9 +197,8 @@ export function MapMind({ nodes, selected, dim, onPick, rightRem, bars, label, r
   const free = useCallback(() => {
     const el = frame.current!;
     const rem = remPx();
-    const covered = props.current.rightRem && el.clientWidth > 48 * rem ? props.current.rightRem * rem : 0;
     const [top, bottom] = [4.6 * rem, (props.current.bars.current?.offsetHeight ?? 0) + 2.2 * rem];
-    return { x: rem, y: top, w: el.clientWidth - covered - 2 * rem, h: Math.max(8 * rem, el.clientHeight - top - bottom) };
+    return { x: rem, y: top, w: el.clientWidth - 2 * rem, h: Math.max(8 * rem, el.clientHeight - top - bottom) };
   }, []);
 
   const frameOn = useCallback(
@@ -332,13 +332,13 @@ export function MapMind({ nodes, selected, dim, onPick, rightRem, bars, label, r
     return () => void (alive = false);
   }, [items, open, selected, frameOn, free, start, reveal, run]);
 
-  // the card on show moves out from under the panel
+  // the chosen card is always in view
   useEffect(() => {
-    props.current = { rightRem, onPick, bars, selected };
+    props.current = { bars, selected };
     if (!selected || !goal.current.has(selected)) return;
     reveal([selected]);
     run(420);
-  }, [selected, rightRem, onPick, bars, reveal, run]);
+  }, [selected, bars, reveal, run]);
 
   useEffect(() => {
     const el = frame.current;
@@ -389,8 +389,7 @@ export function MapMind({ nodes, selected, dim, onPick, rightRem, bars, label, r
     const next = new Set(open);
     if (next.delete(key)) {
       setLeaving(new Set([key]));
-      // the panel would go on showing something that is no longer on the map
-      if (byId.get(selected)?.parentId === key) onPick("");
+      if (byId.get(selected)?.parentId === key) onClear();
     } else next.add(key);
     setOpen(next);
   }
@@ -493,23 +492,23 @@ export function MapMind({ nodes, selected, dim, onPick, rightRem, bars, label, r
                 {it.kind === "word" ? (
                   <span className="mind-text">{it.text}</span>
                 ) : (
-                  <button className="mind-main" aria-pressed={on} aria-label={it.kind === "root" ? it.text : `${n.code} ${it.text}, ${STATUS_LABEL[n.status]}`} title={it.text} onClick={() => onPick(n.id)}>
+                  <Link className="mind-main" href={topicHref(projectId, n.id)} prefetch={false} draggable={false} aria-current={on || undefined} aria-label={it.kind === "root" ? it.text : `${n.code} ${it.text}, ${STATUS_LABEL[n.status]}`} title={it.text}>
                     {it.kind === "pillar" && <Plate code={n.code} />}
                     {it.kind === "topic" && (n.state === "done" ? <Check className="size-3.5 flex-none text-covered" aria-hidden /> : <StatusDot status={n.status} />)}
                     <span className="mind-text">{it.text}</span>
-                    {it.kind === "topic" && n.volume ? <span className="mind-sub">{fmt.num(n.volume)}</span> : null}
+                    {it.kind === "topic" && searches(n) ? <span className="mind-sub">{fmt.num(searches(n))}</span> : null}
                     {it.kind === "pillar" && !isOpen && <span className="mind-sub">{it.kids}</span>}
                     {Boolean(n.notes) && !on && <NotebookPen className="size-3.5 flex-none text-weak" aria-label="Has a note" />}
-                  </button>
+                  </Link>
                 )}
                 {on && (
                   <span className="mind-quick">
-                    <button aria-label="Improvements" title="Improvements" onClick={() => onPick(n.id, "improve")}>
+                    <Link href={`${topicHref(projectId, n.id)}#improvements`} aria-label="Improvements" title="Improvements">
                       <Gauge />
-                    </button>
-                    <button aria-label="Notes" title="Notes" onClick={() => onPick(n.id, "notes")}>
+                    </Link>
+                    <Link href={`${topicHref(projectId, n.id)}#notes`} aria-label="Notes" title="Notes">
                       <NotebookPen />
-                    </button>
+                    </Link>
                   </span>
                 )}
                 {it.kids > 0 && (

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Google_Sans, Google_Sans_Code } from "next/font/google";
+import { Google_Sans_Code, Libre_Franklin } from "next/font/google";
 import "./globals.css";
 
-const body = Google_Sans({ variable: "--font-body", subsets: ["latin", "latin-ext"], axes: ["opsz", "GRAD"] });
+const body = Libre_Franklin({ variable: "--font-body", subsets: ["latin", "latin-ext"] });
 const code = Google_Sans_Code({ variable: "--font-code", subsets: ["latin"] });
 
 export const metadata: Metadata = {

@@ -2,7 +2,7 @@ import { DFS_LOGIN, DFS_PASSWORD } from '../config.ts';
 import type { Intent } from '../types.ts';
 import { normalizeKeyword } from './text.ts';
 
-const BASE = 'https://api.dataforseo.com/v3';
+const BASE = process.env.DATAFORSEO_URL || 'https://api.dataforseo.com/v3';
 
 export interface DfsKeyword {
   kw: string;
@@ -12,6 +12,9 @@ export interface DfsKeyword {
   intent: Intent | null;
   rankUrl?: string;
   rankPos?: number;
+  /** Extra blocks Google shows for this search, such as a map or questions. */
+  features?: string[];
+  updated?: string;
 }
 
 export function dfsConfigured(): boolean {
@@ -59,6 +62,8 @@ function parseItem(raw: Record<string, unknown>): DfsKeyword | null {
     cpc: typeof d.keyword_info?.cpc === 'number' ? Math.round(d.keyword_info.cpc * 100) / 100 : null,
     intent: INTENTS.has(intent) ? (intent as Intent) : null,
   };
+  if (Array.isArray(d.serp_info?.serp_item_types)) out.features = d.serp_info.serp_item_types.filter((x: unknown) => x !== 'organic').map(String).slice(0, 8);
+  if (typeof d.keyword_info?.last_updated_time === 'string') out.updated = d.keyword_info.last_updated_time.slice(0, 10);
   const serp = (raw.ranked_serp_element as Record<string, any> | undefined)?.serp_item;
   if (serp?.url) {
     out.rankUrl = String(serp.url);
@@ -94,6 +99,26 @@ function idea(raw: Raw): KeywordIdea | null {
   return { ...k, trend };
 }
 
+/** Labs returns at most 1,000 rows for a request, so bigger orders are fetched in parts. What arrived before a failure is kept. */
+async function pagesOf(limit: number, ask: (n: number, offset: number) => Promise<{ result: Record<string, unknown>[]; cost: number }>) {
+  const keywords: DfsKeyword[] = [];
+  let cost = 0;
+  for (let offset = 0; offset < limit; offset += 1000) {
+    const n = Math.min(1000, limit - offset);
+    try {
+      const r = await ask(n, offset);
+      cost += r.cost;
+      const list = items(r.result);
+      keywords.push(...list);
+      if (list.length < n) break;
+    } catch (e) {
+      if (!keywords.length) throw e;
+      break;
+    }
+  }
+  return { keywords, cost };
+}
+
 export interface OverviewSource {
   domain: string;
   url: string;
@@ -123,7 +148,54 @@ export interface RankOverview {
   top50: number;
 }
 
+export interface RankPlace {
+  position: number | null;
+  url: string | null;
+  top: { position: number; domain: string }[];
+}
+
 export const dfs = {
+  /** Puts rank checks in the cheap queue. They take minutes, so the answers are fetched later by id. */
+  async queueRanks(keywords: string[], m: Market, depth: number, device: string): Promise<{ ids: Record<string, string>; failed: string[]; cost: number }> {
+    const ids: Record<string, string> = {};
+    const failed: string[] = [];
+    let cost = 0;
+    for (let i = 0; i < keywords.length; i += 100) {
+      const batch = keywords.slice(i, i + 100);
+      const res = await fetch(BASE + '/serp/google/organic/task_post', {
+        method: 'POST',
+        headers: { authorization: auth(), 'content-type': 'application/json' },
+        body: JSON.stringify(batch.map((keyword) => ({ keyword: keyword.replace(/%/g, '%25').replace(/\+/g, '%2B'), location_code: m.locationCode, language_code: m.lang, depth, device }))),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const json = (await res.json()) as { status_code: number; status_message: string; cost?: number; tasks?: { id: string; status_code: number }[] };
+      if (json.status_code !== 20000) {
+        // what is already in the queue has been paid for, so it is kept
+        if (Object.keys(ids).length) return { ids, failed: [...failed, ...keywords.slice(i)], cost };
+        throw new Error(`DataForSEO: ${json.status_message} (${json.status_code})`);
+      }
+      cost += json.cost ?? 0;
+      batch.forEach((k, n) => {
+        const t = json.tasks?.[n];
+        if (t && t.status_code < 40000) ids[k] = t.id;
+        else failed.push(k);
+      });
+    }
+    return { ids, failed, cost };
+  },
+
+  /** Null while the check is still in the queue. */
+  async readRank(id: string, domain: string): Promise<RankPlace | null> {
+    const res = await fetch(`${BASE}/serp/google/organic/task_get/regular/${id}`, { headers: { authorization: auth() }, signal: AbortSignal.timeout(30_000) });
+    const task = ((await res.json()) as DfsResponse).tasks?.[0];
+    if (!task || task.status_code === 40601 || task.status_code === 40602 || task.status_code === 20100) return null;
+    if (task.status_code === 40102) return { position: null, url: null, top: [] }; // Google showed no results
+    if (task.status_code !== 20000) throw new Error(`DataForSEO: ${task.status_message} (${task.status_code})`);
+    const organic = rowsOf(task.result ?? []).filter((i) => i.type === 'organic').map((i) => ({ position: Number(i.rank_group), domain: fromTrail(i), url: String(i.url ?? '') }));
+    const mine = organic.find((o) => o.domain === domain || o.domain.endsWith(`.${domain}`));
+    return { position: mine?.position ?? null, url: mine && !MASKED.test(mine.url) ? mine.url : null, top: organic.slice(0, 5).map(({ position, domain: d }) => ({ position, domain: d })) };
+  },
+
   /** Keyword ideas around a phrase, with twelve months of history. The phrase itself comes first. */
   async ideas(seed: string, m: Market, limit: number) {
     const { result, cost } = await call('/dataforseo_labs/google/keyword_suggestions/live', [
@@ -252,13 +324,10 @@ export const dfs = {
   },
 
   /** Long-tail keywords that contain the seed phrase. */
-  async suggestions(seed: string, m: Market, limit: number, signal?: AbortSignal) {
-    const { result, cost } = await call(
-      '/dataforseo_labs/google/keyword_suggestions/live',
-      [{ keyword: seed, location_code: m.locationCode, language_code: m.lang, limit, include_serp_info: false, order_by: ['keyword_info.search_volume,desc'] }],
-      signal,
+  async suggestions(seed: string, m: Market, limit: number, signal?: AbortSignal, filters?: unknown[]) {
+    return pagesOf(limit, (n, offset) =>
+      call('/dataforseo_labs/google/keyword_suggestions/live', [{ keyword: seed, location_code: m.locationCode, language_code: m.lang, limit: n, offset, include_serp_info: true, order_by: ['keyword_info.search_volume,desc'], ...(filters?.length ? { filters } : {}) }], signal),
     );
-    return { keywords: items(result), cost };
   },
 
   /** "Searches related to" graph around the seed, two hops out. */
@@ -273,22 +342,38 @@ export const dfs = {
 
   /** Keywords a domain already ranks for, with the ranking URL and position. */
   async ranked(domain: string, m: Market, limit: number, signal?: AbortSignal) {
-    const { result, cost } = await call(
-      '/dataforseo_labs/google/ranked_keywords/live',
-      [
-        {
-          target: domain,
-          location_code: m.locationCode,
-          language_code: m.lang,
-          limit: Math.min(limit, 1000),
-          item_types: ['organic'],
-          filters: [['ranked_serp_element.serp_item.rank_group', '<=', 50]],
-          order_by: ['keyword_data.keyword_info.search_volume,desc'],
-        },
-      ],
-      signal,
+    return pagesOf(limit, (n, offset) =>
+      call(
+        '/dataforseo_labs/google/ranked_keywords/live',
+        [{ target: domain, location_code: m.locationCode, language_code: m.lang, limit: n, offset, item_types: ['organic'], filters: [['ranked_serp_element.serp_item.rank_group', '<=', 50]], order_by: ['keyword_data.keyword_info.search_volume,desc'] }],
+        signal,
+      ),
     );
-    return { keywords: items(result), cost };
+  },
+
+  /** Every place Google Ads knows in a country. Free. */
+  async locations(iso: string) {
+    const { result } = await call(`/keywords_data/google_ads/locations/${iso.toLowerCase()}`);
+    return (result as Raw[]).map((r) => ({ code: Number(r.location_code), full: String(r.location_name), name: String(r.location_name).split(',')[0], parent: Number(r.location_code_parent ?? 0), type: String(r.location_type) }));
+  },
+
+  /** Searches a month in one town or state. Labs data only exists for whole countries, so this asks Google Ads. */
+  async volumesAt(keywords: string[], code: number, lang: string, signal?: AbortSignal) {
+    const found = new Map<string, number | null>();
+    let cost = 0;
+    const ask = [...new Set(keywords)].filter((k) => k.length <= 80 && k.split(' ').length <= 10 && !/[^\p{L}\p{N}\s'&+.-]/u.test(k));
+    for (let i = 0; i < ask.length; i += 1000) {
+      const { result, cost: c } = await call('/keywords_data/google_ads/search_volume/live', [{ keywords: ask.slice(i, i + 1000), location_code: code, language_code: lang }], signal, 120_000);
+      cost += c;
+      for (const r of result as Raw[]) found.set(normalizeKeyword(String(r.keyword ?? '')), num(r.search_volume));
+    }
+    return { found, cost };
+  },
+
+  /** The ten normal results in one place, without extras. */
+  async results(keyword: string, code: number, lang: string, signal?: AbortSignal) {
+    const { result, cost } = await call('/serp/google/organic/live/regular', [{ keyword: keyword.replace(/%/g, '%25').replace(/\+/g, '%2B'), location_code: code, language_code: lang, depth: 10, resolve_poisoned_results: false }], signal);
+    return { cost, top: rowsOf(result).filter((i) => i.type === 'organic').slice(0, 10).map((i) => ({ position: Number(i.rank_group), domain: fromTrail(i), url: String(i.url ?? ''), title: String(i.title ?? '') })) };
   },
 
   /** Volume, difficulty and intent for keywords gathered from free sources. Up to 700 per call. */

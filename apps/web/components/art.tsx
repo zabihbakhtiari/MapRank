@@ -172,12 +172,12 @@ function Standard() {
           <circle cx="160" cy="94" r="35" fill={u("lime")} />
           <path d="M160 73c-9 0-16 6.8-16 15.5 0 10.8 16 25 16 25s16-14.2 16-25c0-8.7-7-15.5-16-15.5Z" fill="#0c2b28" />
           <path d="M152.5 94.5v-5M160 94.5v-10M167.5 94.5v-14" stroke="#c8f55a" strokeWidth="4" strokeLinecap="round" />
-          <g transform="translate(272 64) rotate(6)">
+          <g className="art-card" transform="translate(272 64) rotate(6)">
             <rect x="-26" y="-13" width="52" height="25" rx="7" fill="#fff" />
             <rect x="-18" y="-6" width="25" height="4" rx="2" fill="#138a56" />
             <rect x="-18" y="2" width="36" height="4" rx="2" fill="#b9d8c8" />
           </g>
-          <g transform="translate(40 84) rotate(-7)">
+          <g className="art-card" transform="translate(40 84) rotate(-7)">
             <rect x="-24" y="-12" width="48" height="24" rx="7" fill="#fff" />
             <rect x="-16" y="-6" width="32" height="4" rx="2" fill="#b9d8c8" />
             <rect x="-16" y="2" width="20" height="4" rx="2" fill="#138a56" />

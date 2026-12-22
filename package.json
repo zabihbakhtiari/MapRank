@@ -2,7 +2,7 @@
   "name": "maprank",
   "version": "0.1.0",
   "private": true,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Topical map, internal linking and content consolidation planner",
   "workspaces": [
     "apps/*"

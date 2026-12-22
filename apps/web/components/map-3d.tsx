@@ -155,24 +155,22 @@ interface Props {
   dim: (n: MapNode) => boolean;
   onPick: (id: string) => void;
   onFail: () => void;
-  /** Width of the panel that covers the right side while a topic is open. */
-  rightRem: number;
   label: string;
   /** Shown beside the chosen topic and carried along with it. */
   children?: ReactNode;
   ref: Ref<MapHandle>;
 }
 
-export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, rightRem, label, children, ref }: Props) {
+export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, label, children, ref }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const tags = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const [shape] = useState(() => Math.min(2.1, Math.max(0.5, (window.innerWidth / window.innerHeight) * 0.92)));
   const world = useMemo(() => arrange(nodes, shape), [nodes, shape]);
   const live = useRef<{ zoom: MapHandle["zoom"]; fit: MapHandle["fit"]; select: (id: string) => void; paint: () => void } | null>(null);
-  const props = useRef({ selected, dim, onPick, onFail, rightRem, spin });
+  const props = useRef({ selected, dim, onPick, onFail, spin });
   useEffect(() => {
-    props.current = { selected, dim, onPick, onFail, rightRem, spin };
+    props.current = { selected, dim, onPick, onFail, spin };
   });
   useImperativeHandle(ref, () => ({ zoom: (f) => live.current?.zoom(f), fit: (ids) => live.current?.fit(ids) }), []);
 
@@ -444,11 +442,9 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, righ
     /** The part of the screen nothing floats over. */
     const free = () => {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const right = W > 760 ? props.current.rightRem * rem : 0;
       const [top, bottom] = [(chosen >= 0 ? 8.6 : 4.8) * rem, (W > 760 ? 6 : 9.4) * rem];
-      shift.toX = right / 2;
       shift.toY = (bottom - top) / 2;
-      return [Math.max(200, W - right - 3 * rem), Math.max(160, H - top - bottom)];
+      return [Math.max(200, W - 3 * rem), Math.max(160, H - top - bottom)];
     };
     function go(target: THREE.Vector3, from: THREE.Vector3, distance: number, quick = false) {
       const p1 = target.clone().add(from.normalize().multiplyScalar(distance));

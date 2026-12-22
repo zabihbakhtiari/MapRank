@@ -40,7 +40,30 @@ export function stems(s: string): string[] {
 }
 
 /** Words that change nothing about what a page has to say. */
-export const GENERIC = new Set(['close', 'closest', 'near', 'nearby', 'nearest', 'best', 'top', 'good', 'cheap', 'cheapest', 'online', 'place', 'local'].map(stem));
+export const GENERIC = new Set(['close', 'closest', 'near', 'nearby', 'nearest', 'best', 'top', 'good', 'cheap', 'cheapest', 'online', 'place', 'local', 'now', 'today', 'tonight', 'asap', 'allhours'].map(stem));
+
+/** Different words for the same thing. "Price", "cost" and "cheap" all ask what it costs. */
+const SAME: Record<string, string> = {};
+for (const group of ['price cost pricing rate fee charge cheap cheapest affordable quote', 'licen licence license licensed licensing', 'insur insurance insured', 'remov remove removal removing', 'transport transportation haul hauling haulage', 'tyre tire', 'repair fix', 'lawyer attorney solicitor', 'photo picture image', 'aluminium aluminum', 'colour color', 'grey gray', 'centre center', 'jewellery jewelry', 'mould mold', 'recycl recycle recycling recycler recyclers', 'catalogue catalog'])
+  for (const w of group.split(' ')) SAME[stem(w)] = SAME[w] = group.split(' ')[0];
+/** Words that shape a question without naming a subject. */
+const FILLER = new Set('need needed get getting want use using make take happen mean way thing someone something anyone people really actually much many long do service services company companies business provider'.split(' ').flatMap((w) => [w, stem(w)]));
+
+/** The words that carry the meaning of a phrase, with word endings, filler and synonyms evened out. */
+export function gist(s: string): string[] {
+  const t = s
+    .toLowerCase()
+    .replace(/\bhow much\b(?!.*\b(?:weigh|weight|carry|pull|lift|hold|make|earn)\b)/g, 'price')
+    .replace(/\b(what|who|how|where|it|that|there|here|let)['’]s\b/g, '$1 is')
+    .replace(/['’]s\b/g, 's')
+    .replace(/\bhow long\b/g, 'duration')
+    .replace(/\bpick(?:ed|ing)?[ -]?ups?\b/g, 'pickup')
+    .replace(/\b24 ?\/? ?7\b|\b24 ?hours?\b|\b24 ?hrs?\b/g, 'allhours');
+  return [...new Set(contentTokens(t).map(stem).map((w) => SAME[w] ?? w).filter((w) => !FILLER.has(w) && !GENERIC.has(w)))];
+}
+
+/** "Near me" and its misspellings. Google reads all of them as the same local search. */
+export const NEAR_ME = /\bnear(?:by|est)?(?: (?:me|ne|mw|by|you|my (?:location|area)|here))\b|\b(?:nearby|nearest|closest|in my area|close to me|around me|close by)\b/;
 
 export function normalizeKeyword(s: string): string {
   return s

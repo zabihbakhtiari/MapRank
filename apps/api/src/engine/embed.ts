@@ -15,6 +15,7 @@ let loadError: string | null = null;
 function getExtractor(): Promise<Extractor | null> {
   extractor ??= (async () => {
     try {
+      if (EMBED_MODEL === 'off') throw new Error('The meaning model is switched off.');
       const tf = await import('@huggingface/transformers');
       tf.env.cacheDir = join(DATA_DIR, 'models');
       const pipe = await tf.pipeline('feature-extraction', EMBED_MODEL, { dtype: 'q8' });

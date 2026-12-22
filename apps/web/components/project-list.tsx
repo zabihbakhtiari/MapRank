@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowRight, FileText, FolderKanban, GitMerge, Link2, Plus, type LucideIcon } from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { can, fmt, invalidate, useApi, type Counts, type Paged, type Project } from "@/lib/api";
 import { PlanArt } from "./art";
+import { Home } from "./home";
 import { ProjectTile } from "./palette";
 import { useMe } from "./shell";
 import { ArchiveBar, Empty, Notice, Pager, SearchBox, SelectAll, TableSkeleton, Tabs, useSelection, useUrlState } from "./ui";
@@ -30,7 +31,7 @@ export function ProjectList() {
   const t = data?.tabs;
   return (
     <div className="page space-y-4">
-      <Start canAdd={can(me, "editor")} />
+      <Home start={can(me, "editor") ? <Start /> : null} />
       {message && (
         <Notice tone={message.ok ? "ok" : "error"} onClose={() => setMessage(null)}>
           {message.text}
@@ -65,6 +66,7 @@ export function ProjectList() {
               setMessage({ text, ok });
               if (ok) sel.clear();
               invalidate("/projects");
+              invalidate("/dashboard");
             }}
           />
         )}
@@ -189,59 +191,37 @@ function Coverage({ value, counts }: { value: number; counts: Counts }) {
   );
 }
 
-/** Start a map from an address, next to what is waiting across every active project. */
-function Start({ canAdd }: { canAdd: boolean }) {
+/** Start a map from an address. */
+function Start() {
   const router = useRouter();
   const [domain, setDomain] = useState("");
-  const { data } = useApi<{ projects: Project[] }>("/projects");
-  const sum = (k: keyof Counts) => (data ? fmt.num(data.projects.reduce((s, p) => s + (p.counts?.[k] ?? 0), 0)) : "…");
-  const totals: [LucideIcon, string, string][] = [
-    [FolderKanban, "Projects", data ? fmt.num(data.projects.length) : "…"],
-    [FileText, "Pages to write", sum("gaps")],
-    [Link2, "Links to add", sum("links")],
-    [GitMerge, "Pages to combine", sum("merges")],
-  ];
   return (
-    <div className={`grid gap-4 ${canAdd ? "xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]" : ""}`}>
-      {canAdd && (
-        <section className="on-rail relative min-h-[210px] overflow-hidden rounded-[var(--card)] bg-rail text-rail-ink">
-          <div className="absolute inset-y-0 right-0 hidden w-[52%] [mask-image:linear-gradient(90deg,transparent_12%,#000_48%)] sm:block">
-            <PlanArt name="standard" />
-          </div>
-          <form
-            className="relative flex h-full max-w-[460px] flex-col justify-center p-6"
-            onSubmit={(e) => {
-              e.preventDefault();
-              router.push(domain.trim() ? `/new?domain=${encodeURIComponent(domain.trim())}` : "/new");
-            }}
-          >
-            <h2 className="text-[1.5rem] font-bold leading-tight tracking-tight">Map a website’s topic</h2>
-            <p className="mt-1.5 max-w-[40ch] text-rail-ink/85">See what to write, what to link and what to combine.</p>
-            <div className="mt-5 flex gap-1.5 rounded-[13px] bg-white p-1.5">
-              <label className="sr-only" htmlFor="start-domain">
-                Website address
-              </label>
-              <input id="start-domain" className="min-w-0 flex-1 bg-transparent px-2.5 text-ink outline-none placeholder:text-ink-3" inputMode="url" autoComplete="off" spellCheck={false} placeholder="example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
-              <button className="btn btn-primary">
-                Build map <ArrowRight />
-              </button>
-            </div>
-            <Link href="/new" className="mt-3 self-start text-[0.9rem] text-rail-ink/85 underline hover:text-white">
-              No website yet? Start from a topic
-            </Link>
-          </form>
-        </section>
-      )}
-      <dl className="panel grid grid-cols-2 gap-px overflow-hidden bg-line">
-        {totals.map(([Icon, label, value]) => (
-          <div key={label} className="flex flex-col justify-center bg-surface px-5 py-4">
-            <dt className="flex items-center gap-2 text-[0.8667rem] font-medium text-ink-2">
-              <Icon className="size-4 text-brand" aria-hidden /> {label}
-            </dt>
-            <dd className="mt-1.5 font-display text-[1.9rem] font-bold leading-none tracking-tight">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
+    <section className="on-rail relative min-h-[210px] overflow-hidden rounded-[var(--card)] bg-rail text-rail-ink">
+      <div className="absolute inset-y-0 right-0 hidden w-[56%] translate-x-[8%] [&_.art-card]:hidden [mask-image:linear-gradient(90deg,transparent_18%,#000_62%)] sm:block">
+        <PlanArt name="standard" />
+      </div>
+      <form
+        className="relative flex h-full max-w-[27rem] flex-col justify-center p-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          router.push(domain.trim() ? `/new?domain=${encodeURIComponent(domain.trim())}` : "/new");
+        }}
+      >
+        <h2 className="text-[1.5rem] font-bold leading-tight tracking-tight">Map a website’s topic</h2>
+        <p className="mt-1.5 max-w-[40ch] text-rail-ink/85">See what to write, improve, link and combine.</p>
+        <div className="mt-5 flex gap-1.5 rounded-[13px] bg-white p-1.5">
+          <label className="sr-only" htmlFor="start-domain">
+            Website address
+          </label>
+          <input id="start-domain" className="min-w-0 flex-1 bg-transparent px-2.5 text-ink outline-none placeholder:text-ink-3" inputMode="url" autoComplete="off" spellCheck={false} placeholder="example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
+          <button className="btn btn-primary">
+            Build map <ArrowRight />
+          </button>
+        </div>
+        <Link href="/new" className="mt-3 self-start text-[0.9rem] text-rail-ink/85 underline hover:text-white">
+          No website yet? Start from a topic
+        </Link>
+      </form>
+    </section>
   );
 }

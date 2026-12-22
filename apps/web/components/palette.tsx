@@ -3,7 +3,9 @@
 import { Activity, ArrowRight, CircleUser, FolderKanban, Plus, Search, Users, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
-import { can, useApi, type Project, type TopicList, type User } from "@/lib/api";
+import { can, topicHref, useApi, type Project, type TopicList, type User } from "@/lib/api";
+import { monitorHref } from "@/lib/monitor";
+import { VIEWS } from "./monitor/views";
 import { sectionHref, sectionsFor } from "./sections";
 import { Plate } from "./ui";
 
@@ -45,10 +47,11 @@ export function Palette({ user, projects, project, onClose }: { user: User; proj
   const items: Item[] = [
     ...(project ? sectionsFor(project.mode).map((s) => ({ id: `s-${s.key}`, group: project.name, label: s.long, href: sectionHref(project.id, s.key), icon: s.icon })) : []),
     ...projects.map((p) => ({ id: p.id, group: "Projects", label: p.name, note: p.mode === "existing" ? "Existing site" : "New site", href: `/project?id=${p.id}` })),
+    ...VIEWS.map((v) => ({ id: `m-${v.key}`, group: "SEO Monitoring", label: v.label, note: v.note, href: monitorHref(v.key, project && v.key !== "projects" ? project.id : null), icon: v.icon })),
     ...pages,
   ].filter((i) => hit(`${i.label} ${i.group === project?.name ? "" : i.group}`));
   if (q.length > 1 && project)
-    items.unshift(...(topics?.items ?? []).slice(0, 8).map((n) => ({ id: `t-${n.id}`, group: `Topics in ${project.name}`, label: n.title, note: n.primaryKeyword, code: n.code, href: `/project?id=${project.id}&view=topics&tab=all&q=${encodeURIComponent(n.title)}&node=${n.id}` })));
+    items.unshift(...(topics?.items ?? []).slice(0, 8).map((n) => ({ id: `t-${n.id}`, group: `Topics in ${project.name}`, label: n.title, note: n.primaryKeyword, code: n.code, href: topicHref(project.id, n.id) })));
   const shown = items.slice(0, 24);
   const at = Math.min(index, shown.length - 1);
 

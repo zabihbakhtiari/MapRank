@@ -1,25 +1,27 @@
 "use client";
 
-import { Check, Download, RefreshCw, X } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { API, can, fmt, invalidate, post, useApi, type Progress, type Project, type Summary } from "@/lib/api";
-import { PlanArt } from "./art";
+import { API, can, fmt, invalidate, post, useApi, type Project, type Summary } from "@/lib/api";
+import { AuditView } from "./audit-view";
 import { AiOverviewView } from "./tool-ai";
 import { BacklinksView } from "./tool-backlinks";
 import { CompetitorsView } from "./tool-competitors";
-import { KeywordsView } from "./tool-keywords";
+import { KeywordIdeas } from "./tool-keywords";
 import { ImproveView } from "./improve";
+import { KeywordList } from "./keyword-list";
 import { LinksView } from "./links-view";
 import { MapView } from "./map-view";
 import { MergesView } from "./merges-view";
 import { NotesView } from "./notes";
 import { Overview } from "./overview";
 import { PagesView } from "./pages-view";
+import { PlanView } from "./plan-view";
+import { OldMapNotice, ProgressPanel, UpdatePanel, useRunner } from "./run-panel";
 import { SettingsView } from "./settings-view";
 import { SECTIONS, sectionHref, sectionsFor } from "./sections";
 import { useMe } from "./shell";
-import { TopicDrawer } from "./topic-drawer";
 import { TopicsView } from "./topics-view";
 import { Empty, Notice, useUrlState } from "./ui";
 
@@ -30,11 +32,11 @@ export interface ViewProps {
 
 export function Workspace() {
   const me = useMe();
-  const { get, set } = useUrlState();
+  const { get } = useUrlState();
   const id = get("id");
   const view = get("view") || "overview";
   const { data, error } = useApi<{ project: Project; summary: Summary | null }>(id ? `/projects/${id}` : null);
-  const [message, setMessage] = useState<string | null>(null);
+  const run = useRunner(id);
   const [asking, setAsking] = useState(false);
   const opened = useRef("");
 
@@ -74,17 +76,8 @@ export function Workspace() {
   const running = project.status === "running";
   const edit = can(me, "editor");
 
-  async function analyse(recrawl: boolean) {
-    setAsking(false);
-    setMessage(null);
-    try {
-      await post(`/projects/${id}/analyze`, { recrawl });
-      invalidate("/projects");
-    } catch (e) {
-      setMessage((e as Error).message);
-    }
-  }
-  const exportKind = { topics: "topics", map: "topics", overview: "topics", links: "links", merges: "merges", pages: "pages", improve: "improve" }[view];
+  const exportKind = { topics: "topics", map: "topics", overview: "topics", links: "links", merges: "merges", pages: "pages", improve: "improve", plan: "plan", audit: "audit", keywords: "keywords", competitors: "competitors" }[view];
+  const EXPORT: Record<string, string> = { merges: "combine list", improve: "improvements", plan: "the plan", audit: "the audit" };
 
   return (
     <div className="flex flex-1 flex-col">
@@ -107,41 +100,17 @@ export function Workspace() {
           <div className="flex flex-wrap gap-2">
             {summary && exportKind && (
               <a className="btn" href={`${API}/projects/${id}/export/${exportKind}`} download>
-                <Download /> Export {exportKind === "merges" ? "combine list" : exportKind === "improve" ? "improvements" : exportKind}
+                <Download /> Export {EXPORT[exportKind] ?? exportKind}
               </a>
             )}
             {edit && !running && (
               <button className={`btn ${summary ? "" : "btn-primary"}`} aria-expanded={asking} onClick={() => setAsking(!asking)}>
-                <RefreshCw /> {summary ? "Re-analyse" : "Analyse"}
+                <RefreshCw /> {summary ? "Update the map" : "Analyse"}
               </button>
             )}
           </div>
         </div>
-        {asking && !running && (
-          <div className="panel mt-3 flex flex-wrap items-center gap-3 px-4 py-3">
-            <p className="min-w-0 flex-1 text-[0.9333rem]">
-              {project.estimatedCost > 0 ? (
-                <>
-                  This run buys keyword data for about <strong>{fmt.money(project.estimatedCost)}</strong> from your DataForSEO balance.
-                </>
-              ) : (
-                "This run uses free sources only."
-              )}{" "}
-              Done and dismissed items stay as they are.
-            </p>
-            {project.hasCrawl && (
-              <button className="btn btn-primary btn-sm" onClick={() => analyse(false)}>
-                Use the saved crawl
-              </button>
-            )}
-            <button className={`btn btn-sm ${project.hasCrawl ? "" : "btn-primary"}`} onClick={() => analyse(true)}>
-              {project.mode === "existing" ? "Crawl the site again" : "Run it"}
-            </button>
-            <button className="btn btn-sm btn-quiet" aria-label="Cancel" onClick={() => setAsking(false)}>
-              <X />
-            </button>
-          </div>
-        )}
+        {asking && !running && <UpdatePanel project={project} run={run} onClose={() => setAsking(false)} />}
         {/* the rail carries these on a wide screen */}
         <nav aria-label="Project sections" className="-mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] lg:hidden">
           {sectionsFor(project.mode).map((v) => (
@@ -153,10 +122,10 @@ export function Workspace() {
       </div>
 
       <div className={`page flex flex-1 flex-col ${view === "map" ? "!px-2 !pb-2 lg:!px-3 lg:!pb-3" : ""}`}>
-        {message && (
+        {run.error && (
           <div className="mb-4">
-            <Notice tone="error" onClose={() => setMessage(null)}>
-              {message}
+            <Notice tone="error" onClose={() => run.setError(null)}>
+              {run.error}
             </Notice>
           </div>
         )}
@@ -167,8 +136,9 @@ export function Workspace() {
             </Notice>
           </div>
         )}
+        {["overview", "map", "topics", "plan", "audit", "keywords"].includes(view) && <OldMapNotice project={project} run={run} edit={edit} />}
         {view === "settings" ? (
-          <SettingsView key={project.updatedAt} project={project} onAnalyse={analyse} running={running} />
+          <SettingsView key={project.updatedAt} project={project} run={run} running={running} />
         ) : running ? (
           <ProgressPanel project={project} canCancel={edit} />
         ) : !summary ? (
@@ -187,8 +157,14 @@ export function Workspace() {
           <ImproveView project={project} />
         ) : view === "notes" ? (
           <NotesView project={project} />
+        ) : view === "plan" ? (
+          <PlanView project={project} />
+        ) : view === "audit" ? (
+          <AuditView project={project} />
         ) : view === "keywords" ? (
-          <KeywordsView project={project} />
+          <KeywordList project={project} run={run} />
+        ) : view === "ideas" ? (
+          <KeywordIdeas project={project} />
         ) : view === "ai" ? (
           <AiOverviewView project={project} />
         ) : view === "competitors" ? (
@@ -199,87 +175,6 @@ export function Workspace() {
           <Overview project={project} summary={summary} />
         )}
       </div>
-      {get("node") && summary && !running && <TopicDrawer project={project} nodeId={get("node")} onClose={() => set({ node: null, panel: null })} onOpen={(node) => set({ node })} />}
     </div>
-  );
-}
-
-const STEPS: { key: string; label: string; existing?: boolean }[] = [
-  { key: "crawl", label: "Read the site", existing: true },
-  { key: "understand", label: "Learn what it is about" },
-  { key: "research", label: "Research keywords" },
-  { key: "embed", label: "Compare meaning" },
-  { key: "cluster", label: "Group into topics" },
-  { key: "map", label: "Build the map" },
-  { key: "links", label: "Plan internal links", existing: true },
-  { key: "consolidate", label: "Find pages to combine", existing: true },
-  { key: "save", label: "Save" },
-];
-
-function ProgressPanel({ project, canCancel }: { project: Project; canCancel: boolean }) {
-  const [p, setP] = useState<Progress>(project.progress ?? { step: "start", label: "Starting", pct: 0 });
-  const id = project.id;
-  useEffect(() => {
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const es = new EventSource(`${API}/projects/${id}/events`);
-    const refresh = () => {
-      invalidate("/projects");
-      invalidate("/health");
-    };
-    es.onmessage = (m) => {
-      const e = JSON.parse(m.data) as Progress | null;
-      if (!e) return;
-      if (e.done) {
-        es.close();
-        refresh();
-        // the run flips its saved status a moment after the last event
-        retry = setTimeout(refresh, 400);
-      } else setP(e);
-    };
-    es.onerror = () => {
-      es.close();
-      retry = setTimeout(refresh, 1500);
-    };
-    return () => {
-      es.close();
-      clearTimeout(retry);
-    };
-  }, [id]);
-  const steps = STEPS.filter((s) => !s.existing || project.mode === "existing");
-  const at = steps.findIndex((s) => s.key === p.step);
-  return (
-    <section className="panel grid w-full max-w-[70rem] overflow-hidden md:grid-cols-[300px_minmax(0,1fr)]" aria-label="Analysis progress">
-      <div className="h-40 md:h-full">
-        <PlanArt name="standard" />
-      </div>
-      <div className="min-w-0 p-6">
-      <div className="flex items-baseline justify-between gap-4">
-        <h2 className="text-[1.25rem] font-bold" role="status">
-          {p.label}
-        </h2>
-        <span className="font-display text-[1.5rem] font-bold">{Math.round(p.pct)}%</span>
-      </div>
-      <div className="mt-3 h-3 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuenow={Math.round(p.pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Analysis">
-        <div className="progress-live h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${Math.max(2, p.pct)}%` }} />
-      </div>
-      <p className="mt-2 min-h-[1.45em] truncate text-[0.8667rem] text-ink-2">{p.detail}</p>
-      <ol className="mt-4 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
-        {steps.map((s, i) => (
-          <li key={s.key} className={`flex items-center gap-2.5 ${i === at ? "font-bold" : i < at ? "" : "text-ink-3"}`}>
-            <span className={`grid size-5 flex-none place-items-center rounded-full border-[1.5px] ${i < at ? "border-brand bg-brand text-white" : i === at ? "border-brand bg-brand-wash" : "border-line-strong"}`} aria-hidden>
-              {i < at ? <Check className="size-3" strokeWidth={3.5} /> : i === at ? <span className="size-2 rounded-full bg-brand" /> : null}
-            </span>
-            {s.label}
-            <span className="sr-only">{i < at ? "done" : i === at ? "in progress" : "waiting"}</span>
-          </li>
-        ))}
-      </ol>
-      {canCancel && (
-        <button className="btn mt-6" onClick={() => post(`/projects/${id}/cancel`)}>
-          Cancel analysis
-        </button>
-      )}
-      </div>
-    </section>
   );
 }

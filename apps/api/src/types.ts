@@ -1,8 +1,21 @@
 export type Mode = 'existing' | 'new';
 export type Intent = 'informational' | 'commercial' | 'transactional' | 'navigational';
+export type Status = 'covered' | 'weak' | 'gap';
 export type Budget = 'free' | 'lean' | 'standard' | 'deep';
-export type ItemState = 'open' | 'done' | 'dismissed' | 'deleted';
-export type ItemKind = 'topic' | 'link' | 'merge' | 'fix';
+/** `starred` is only used for competitors that matter most. */
+export type ItemState = 'open' | 'done' | 'dismissed' | 'deleted' | 'starred';
+export type ItemKind = 'topic' | 'link' | 'merge' | 'fix' | 'keyword' | 'rival';
+
+/** A country, state or town, as Google Ads names it. `code` is 0 when it is only known by name. */
+export interface Place {
+  code: number;
+  name: string;
+  region: string;
+  country: string;
+  type: 'country' | 'region' | 'city';
+}
+
+export type GeoMode = 'location' | 'locations' | 'region' | 'country' | 'international';
 
 export interface ProjectSettings {
   maxPages: number;
@@ -12,6 +25,34 @@ export interface ProjectSettings {
   centralEntity?: string;
   sourceContext?: string;
   subtopics?: string[];
+  // ── What the business does ──
+  industry?: string;
+  services?: string[];
+  /** Things people may search for that this business does not offer. */
+  notServices?: string[];
+  // ── Where ──
+  geoMode?: GeoMode;
+  areas?: Place[];
+  /** Other countries to compare, keys of MARKETS. */
+  countries?: string[];
+  localVolumes?: boolean;
+  // ── How much research ──
+  keywordLimit?: number;
+  competitorLimit?: number;
+  /** Compare keywords with this many of the closest competitors. */
+  rivalGaps?: number;
+  /** Look at the live Google results for this many new-page ideas. */
+  serpChecks?: number;
+  // ── Which keywords to keep ──
+  minVolume?: number;
+  minKd?: number;
+  maxKd?: number;
+  intents?: Intent[];
+  questions?: boolean;
+  longTail?: boolean;
+  branded?: boolean;
+  include?: string[];
+  exclude?: string[];
 }
 
 export interface Project {
@@ -62,6 +103,13 @@ export interface Keyword {
   weight: number; // popularity proxy when there is no volume
   rankUrl?: string;
   rankPos?: number;
+  /** What the data provider says the search is for, before our own guess. */
+  told?: Intent;
+  /** Searches a month in other places, by place code. */
+  at?: Record<number, number | null>;
+  features?: string[];
+  updated?: string;
+  rival?: { domain: string; position: number; url: string };
 }
 
 export interface SiteContext {
@@ -78,10 +126,65 @@ export interface SiteContext {
 export interface MapKeyword {
   kw: string;
   volume: number | null;
+  /** Searches a month in the main area, when that was looked up. */
+  local?: number | null;
   kd: number | null;
   intent: Intent;
   rankUrl?: string;
   rankPos?: number;
+}
+
+// ── Quality control ───────────────────────────────────────────────────────────
+export type Fit = 'high' | 'relevant' | 'potential' | 'irrelevant';
+export type Confidence = 'high' | 'medium' | 'low' | 'none';
+export type TopicKind = 'core' | 'supporting' | 'informational' | 'commercial' | 'local';
+export type GapKind = 'gap' | 'improve' | 'covered' | 'linking' | 'targeting' | 'consolidate' | 'unsure';
+export type Action = 'new-page' | 'improve-page' | 'add-section' | 'add-faq' | 'title-meta' | 'wording' | 'links' | 'merge' | 'none';
+
+/** One observed fact behind a recommendation. `seen` is what was found, `basis` is how it is known. */
+export interface Evidence {
+  label: string;
+  seen: string;
+  basis: 'crawl' | 'provider' | 'google' | 'meaning' | 'you';
+  url?: string;
+}
+
+export interface Advice {
+  gap: GapKind;
+  action: Action;
+  /** Page the work belongs on. Null when a new page is needed. */
+  target: string | null;
+  targetTitle: string | null;
+  reason: string;
+  confidence: Confidence;
+  evidence: Evidence[];
+  /** Wording the page misses, one line for each distinct angle. */
+  missing: string[];
+  /** Why a person should look before anything is done. */
+  review: string | null;
+  faq?: { question: string; outline: string[] };
+  /** The questions every new page has to pass. */
+  asked?: { q: string; ok: boolean | null; note: string }[];
+}
+
+/** 0 to 3 each. Null means it was not measured. */
+export interface Worth {
+  brand: number;
+  business: number;
+  volume: number | null;
+  reach: number;
+  weak: number;
+}
+
+export interface SerpCheck {
+  at: number;
+  place: string;
+  keyword: string;
+  /** How many of the ten results are the same as for the page or topic it was compared with. */
+  shared: number | null;
+  against: string | null;
+  own: { position: number; url: string } | null;
+  top: { position: number; domain: string; url: string; title: string }[];
 }
 
 export interface MapNode {
@@ -108,6 +211,72 @@ export interface MapNode {
   priority: number;
   linkFrom: string[]; // node ids that should link to this page
   linkTo: string[]; // node ids this page should link to
+  // Added by the quality checks. Maps made before them do not have these.
+  local?: number | null;
+  fit?: Fit;
+  kind?: TopicKind;
+  /** Town or area the topic is about. */
+  place?: string | null;
+  worth?: Worth;
+  band?: number;
+  advice?: Advice;
+  serp?: SerpCheck;
+}
+
+export interface Excluded {
+  kw: string;
+  volume: number | null;
+  local?: number | null;
+  kd: number | null;
+  intent: Intent;
+  why: string; // key of EXCLUDE_LABELS
+  reason: string;
+}
+
+/** Where a search volume was measured. Numbers from different places are never added up. */
+export interface VolumePlace {
+  code: number;
+  name: string;
+  type: Place['type'];
+  provider: string;
+  method: string;
+  lang: string;
+  at: number;
+}
+
+export interface Business {
+  kind: 'service' | 'shop' | 'software' | 'publisher' | 'other';
+  services: { name: string; url: string | null; from: 'site' | 'you' }[];
+  notServices: string[];
+  areas: Place[];
+  areasFrom: 'you' | 'site' | null;
+  served: string[];
+  geoMode: GeoMode;
+}
+
+export interface Quality {
+  original: number;
+  validated: number;
+  excluded: Record<string, number>;
+  unmeasured: number;
+  volumes: VolumePlace[];
+  difficulty: { provider: string; scale: string; at: number } | null;
+  /** Keywords bought in this run or taken from an earlier one. */
+  research: { at: number; reused: boolean; asked: number; found: number };
+  checks: { id: string; label: string; ok: boolean; count: number; note: string }[];
+}
+
+export interface RivalRow {
+  domain: string;
+  kind: 'direct' | 'search' | 'content' | 'directory' | 'info' | 'irrelevant';
+  why: string;
+  keywords: number;
+  position: number | null;
+  traffic: number;
+  /** From the home page and sitemap of the site itself. */
+  seen: { title: string; pages: number | null; services: string[] } | null;
+  from: 'search' | 'you';
+  found: number;
 }
 
 export interface PageSummary {
@@ -176,6 +345,8 @@ export interface Summary {
     offMap: number;
   };
   coverage: number; // 0..1 share of topics covered
+  business?: Business;
+  quality?: Quality;
   cost: number;
   durationMs: number;
   steps: { step: string; ms: number }[];
@@ -189,6 +360,8 @@ export interface ProgressEvent {
   detail?: string;
   done?: boolean;
   error?: string;
+  /** How each part of the run went. */
+  parts?: Record<string, 'running' | 'done' | 'failed' | 'skipped'>;
 }
 
 export const MARKETS: Record<string, { label: string; locationCode: number; lang: string; gl: string }> = {

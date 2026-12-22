@@ -1,8 +1,9 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, LoaderCircle, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, can, fmt, invalidate, post, useApi, type FoundKeyword, type Health, type Paged, type Project, type RunInfo, type TopicRef } from "@/lib/api";
+import { api, can, fmt, invalidate, post, topicHref, useApi, type FoundKeyword, type Health, type Paged, type Project, type RunInfo, type TopicRef } from "@/lib/api";
 import { useMe } from "./shell";
 import { Empty, IntentBadge, Kd, Notice, Pager, Plate, SearchBox, Select, SelectAll, StatusChip, TableSkeleton, useSelection, useUrlState } from "./ui";
 import { CopyButton } from "./improve";
@@ -148,12 +149,12 @@ export function useRows<T>(rows: T[], reset: string) {
   return { items: rows.slice((page - 1) * 20, page * 20), page, pages, total: rows.length, onPage: (p: number) => setState({ reset, page: p }) };
 }
 
-export function TopicLink({ topic, onOpen }: { topic: TopicRef | null; onOpen: (id: string) => void }) {
+export function TopicLink({ projectId, topic }: { projectId: string; topic: TopicRef | null }) {
   if (!topic) return <span className="text-ink-2">Not on the map</span>;
   return (
-    <button className="flex items-start gap-2 text-left hover:underline" onClick={() => onOpen(topic.id)}>
+    <Link href={topicHref(projectId, topic.id)} className="flex items-start gap-2 hover:underline">
       <Plate code={topic.code} /> <span className="leading-snug">{topic.title}</span>
-    </button>
+    </Link>
   );
 }
 
@@ -173,7 +174,7 @@ function Trend({ values }: { values: number[] | undefined }) {
 
 /** Keywords from any tool: filter, tick, copy. `theirs` adds the other site's position. */
 export function KeywordTable({ keywords, exportHref, theirs, paid = true, title }: { keywords: FoundKeyword[]; exportHref: string; theirs?: string; paid?: boolean; title: string }) {
-  const { set } = useUrlState();
+  const projectId = useUrlState().get("id");
   const [q, setQ] = useState("");
   const [where, setWhere] = useState("");
   const [kd, setKd] = useState("");
@@ -281,7 +282,7 @@ export function KeywordTable({ keywords, exportHref, theirs, paid = true, title 
                   )}
                   <td>
                     <span className="flex items-center gap-2">
-                      <TopicLink topic={k.topic} onOpen={(node) => set({ node, panel: null })} />
+                      <TopicLink projectId={projectId} topic={k.topic} />
                       {k.topic && k.topic.status !== "covered" && <StatusChip status={k.topic.status} />}
                     </span>
                   </td>

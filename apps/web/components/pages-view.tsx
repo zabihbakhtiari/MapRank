@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { fmt, useApi, type PageSummary, type Paged, type Project } from "@/lib/api";
+import { fmt, topicHref, useApi, type PageSummary, type Paged, type Project } from "@/lib/api";
 import { listQuery } from "./topics-view";
 import { Empty, ExternalUrl, Notice, Pager, Plate, SearchBox, Select, TableSkeleton, Tabs, useUrlState } from "./ui";
 
@@ -80,9 +80,9 @@ export function PagesView({ project }: { project: Project }) {
                     </td>
                     <td className="max-w-[240px]">
                       {p.nodeId ? (
-                        <button className="flex gap-2 text-left hover:underline" onClick={() => set({ node: p.nodeId })}>
+                        <Link className="flex gap-2 hover:underline" href={topicHref(project.id, p.nodeId)}>
                           <Plate code={p.nodeCode} /> {p.nodeTitle}
-                        </button>
+                        </Link>
                       ) : (
                         <span className="text-ink-2">None</span>
                       )}

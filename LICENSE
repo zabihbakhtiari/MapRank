@@ -1,21 +1,100 @@
-MIT License
+MapRank License, version 1.0
 
-Copyright (c) 2026 Zabih Bakhtiari
+Copyright (c) 2026 Zabih Bakhtiari. All rights reserved, except for the
+permissions given below.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The original project is https://github.com/zabihbakhtiari/MapRank. In this
+license, "the software" means everything in that repository, "the owner" means
+the copyright holder named above, and "you" means the person or organisation
+using the software.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This is a source-available license. It is not an open source license.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+
+1. What you may do
+
+You may, free of charge and anywhere in the world:
+
+  a. download, install and run the software for any purpose, including paid
+     work for your own clients;
+  b. change your own copy for your own use, and keep backup copies;
+  c. let your team and your clients use the copy you run;
+  d. fork the repository on GitHub in order to prepare pull requests, as
+     described in section 3.
+
+These permissions are personal to you. You cannot pass them on or sell them.
+
+
+2. What you may not do
+
+Without written permission from the owner, you may not:
+
+  a. publish, upload, share, sell, rent, lend, sublicense or otherwise give the
+     software to anyone else, as a whole or in part, changed or unchanged. This
+     includes placing it in another repository, a package registry, a template
+     collection or a download site;
+  b. present the software, or a changed version of it, as your own work, or
+     offer it under another name;
+  c. offer the software to the public as a hosted, managed or paid service;
+  d. remove or change this license, the copyright notice, or the name of the
+     owner or the project.
+
+To ask for permission, open an issue in the original repository.
+
+
+3. Forks and pull requests
+
+You may fork the repository on GitHub to prepare and send pull requests to the
+original project. The fork must stay a GitHub fork that points to the original,
+must keep this license, and must not be offered as a product or project of its
+own. Copying the code into a new repository is not a fork.
+
+By sending a contribution, you confirm that you have the right to send it, and
+you give the owner a permanent, worldwide, irrevocable, royalty-free right to
+use, change, publish, sublicense and relicense it as part of the software. You
+keep the copyright in your contribution.
+
+Nothing in this license limits the rights that the GitHub Terms of Service give
+to users of GitHub.
+
+
+4. What you make with it
+
+Maps, reports, exports and any other results you make with the software belong
+to you. This license does not cover them.
+
+
+5. Parts made by others
+
+Libraries, fonts, language models and data that come from other people stay
+under their own licenses. This license covers only the owner's work and the
+contributions described in section 3.
+
+
+6. Earlier versions
+
+Some earlier versions were published under the MIT License. Copies of those
+versions stay under the MIT License. This license covers every version that
+contains it.
+
+
+7. When these permissions end
+
+If you break this license, your permissions end at once and you must delete
+your copies. If it is your first time and you correct it within 14 days after
+the owner tells you, your permissions come back.
+
+
+8. Your legal rights
+
+Nothing in this license takes away rights that the law gives you and that
+cannot be limited by a license, such as the right to quote.
+
+
+9. No warranty
+
+The software is provided "as is", without warranty of any kind, express or
+implied, including the warranties of merchantability, fitness for a particular
+purpose and non-infringement. As far as the law allows, the owner is not liable
+for any claim, damages or other liability that comes from the software or from
+using it.

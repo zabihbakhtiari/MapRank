@@ -7,6 +7,7 @@ import type { ItemKind, ItemState, PageRecord, Project, ProjectSettings } from '
 export const db = new DatabaseSync(join(DATA_DIR, 'maprank.db'));
 
 db.exec(`
+PRAGMA busy_timeout = 4000;
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
@@ -142,9 +143,38 @@ CREATE TABLE IF NOT EXISTS tool_runs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tool_runs_project ON tool_runs(project_id, tool);
+
+-- one line for every analysis: what was asked for, what came back and what it cost
+CREATE TABLE IF NOT EXISTS analysis_runs (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  status TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  cost REAL NOT NULL DEFAULT 0,
+  asked TEXT NOT NULL,
+  got TEXT,
+  parts TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS analysis_runs_project ON analysis_runs(project_id);
+
+-- what people decided about a topic. The topic id comes from its main keyword, so a decision survives a new analysis.
+CREATE TABLE IF NOT EXISTS decisions (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  action TEXT NOT NULL,
+  data TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  user_name TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, node_id)
+);
 `);
 
-const hasColumn = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
+export const hasColumn = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
 if (!hasColumn('projects', 'archived_at')) db.exec('ALTER TABLE projects ADD COLUMN archived_at INTEGER');
 
 // ── Activity log ──────────────────────────────────────────────────────────────
@@ -157,8 +187,8 @@ db.function('app_ip', () => actor().ip);
 db.function('app_now', () => Date.now());
 db.function('app_label', (id) => itemLabels.get(String(id)) ?? String(id));
 
-const LOG = 'INSERT INTO activity (at, user_id, user_name, ip, action, entity, entity_id, project_id, label, detail) SELECT app_now(), app_user_id(), app_user_name(), app_ip()';
-const trigger = (name: string, on: string, body: string) => db.exec(`DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} ${on} BEGIN ${body}; END;`);
+export const LOG = 'INSERT INTO activity (at, user_id, user_name, ip, action, entity, entity_id, project_id, label, detail) SELECT app_now(), app_user_id(), app_user_name(), app_ip()';
+export const trigger = (name: string, on: string, body: string) => db.exec(`DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} ${on} BEGIN ${body}; END;`);
 
 trigger('log_project_add', 'AFTER INSERT ON projects', `${LOG}, 'created', 'project', new.id, new.id, new.name, NULL`);
 trigger('log_project_del', 'AFTER DELETE ON projects', `${LOG}, 'deleted', 'project', old.id, old.id, old.name, NULL`);
@@ -177,8 +207,10 @@ trigger(
   'AFTER UPDATE OF status ON projects WHEN old.status IS NOT new.status',
   `${LOG}, CASE new.status WHEN 'running' THEN 'started analysis' WHEN 'done' THEN 'finished analysis' ELSE 'analysis stopped' END, 'project', new.id, new.id, new.name, new.error`,
 );
-trigger('log_item_add', 'AFTER INSERT ON item_state', `${LOG}, 'marked ' || new.state, new.kind, new.item_id, new.project_id, app_label(new.item_id), NULL`);
-trigger('log_item_edit', 'AFTER UPDATE OF state ON item_state WHEN old.state IS NOT new.state', `${LOG}, 'marked ' || new.state, new.kind, new.item_id, new.project_id, app_label(new.item_id), 'Was ' || old.state`);
+// keywords and competitors are not work to tick off, so they get words of their own
+const MARKED = `CASE new.kind WHEN 'keyword' THEN CASE new.state WHEN 'done' THEN 'put back' WHEN 'open' THEN 'undid a choice about' ELSE 'left out' END WHEN 'rival' THEN CASE new.state WHEN 'done' THEN 'accepted' WHEN 'starred' THEN 'put first' WHEN 'open' THEN 'undid a choice about' ELSE 'left out' END ELSE 'marked ' || new.state END`;
+trigger('log_item_add', 'AFTER INSERT ON item_state', `${LOG}, ${MARKED}, new.kind, new.item_id, new.project_id, app_label(new.item_id), NULL`);
+trigger('log_item_edit', 'AFTER UPDATE OF state ON item_state WHEN old.state IS NOT new.state', `${LOG}, ${MARKED}, new.kind, new.item_id, new.project_id, app_label(new.item_id), 'Was ' || old.state`);
 // deleting a project removes its item states too; that is one event, not thousands
 trigger('log_item_del', 'AFTER DELETE ON item_state WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'restored', old.kind, old.item_id, old.project_id, app_label(old.item_id), 'Was ' || old.state`);
 const ABOUT = (row: string) => `CASE ${row}.node_title WHEN '' THEN 'The whole map' ELSE ${row}.node_title END`;
@@ -187,6 +219,9 @@ trigger('log_note_edit', 'AFTER UPDATE OF body ON notes WHEN old.body IS NOT new
 trigger('log_note_del', 'AFTER DELETE ON notes WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'deleted', 'note', old.id, old.project_id, ${ABOUT('old')}, substr(old.body, 1, 160)`);
 trigger('log_run_add', 'AFTER INSERT ON tool_runs', `${LOG}, 'ran', 'tool', new.id, new.project_id, new.tool || ': ' || new.query, CASE WHEN new.cost > 0 THEN printf('Cost $%.3f', new.cost) END`);
 trigger('log_run_del', 'AFTER DELETE ON tool_runs WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'deleted', 'tool', old.id, old.project_id, old.tool || ': ' || old.query, NULL`);
+trigger('log_decision_add', 'AFTER INSERT ON decisions', `${LOG}, new.action, 'topic', new.node_id, new.project_id, new.title, NULLIF(new.note, '')`);
+trigger('log_decision_edit', 'AFTER UPDATE ON decisions WHEN old.action IS NOT new.action OR old.data IS NOT new.data', `${LOG}, new.action, 'topic', new.node_id, new.project_id, new.title, NULLIF(new.note, '')`);
+trigger('log_decision_del', 'AFTER DELETE ON decisions WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'took back a decision on', 'topic', old.node_id, old.project_id, old.title, 'Was ' || old.action`);
 trigger('log_user_add', 'AFTER INSERT ON users', `${LOG}, 'created', 'user', new.id, NULL, new.name, new.email || ' as ' || new.role`);
 trigger('log_user_del', 'AFTER DELETE ON users', `${LOG}, 'deleted', 'user', old.id, NULL, old.name, old.email`);
 trigger(
@@ -201,7 +236,30 @@ trigger(
 );
 
 // A run that was interrupted by a restart can never finish; show it as failed, not as running forever.
-db.prepare(`UPDATE projects SET status = 'error', error = 'The analysis was interrupted. Run it again.' WHERE status = 'running'`).run();
+db.prepare(`UPDATE projects SET status = 'error', error = 'The analysis was interrupted. Run it again. Everything it had already saved is kept.' WHERE status = 'running'`).run();
+db.prepare(`UPDATE analysis_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'`).run(Date.now());
+
+export interface Decision {
+  nodeId: string;
+  title: string;
+  action: string;
+  data: Record<string, unknown>;
+  note: string;
+  user: string;
+  at: number;
+}
+export interface AnalysisRun {
+  id: string;
+  startedAt: number;
+  finishedAt: number | null;
+  status: string;
+  user: string;
+  cost: number;
+  asked: Record<string, unknown>;
+  got: Record<string, unknown> | null;
+  parts: Record<string, string> | null;
+  error: string | null;
+}
 
 type Row = Record<string, unknown>;
 
@@ -281,6 +339,15 @@ const q = {
   delRun: db.prepare('DELETE FROM tool_runs WHERE id = ? AND project_id = ?'),
   addCost: db.prepare('UPDATE projects SET cost = cost + ? WHERE id = ?'),
   delState: db.prepare('DELETE FROM item_state WHERE project_id = ? AND kind = ? AND item_id = ?'),
+  decisions: db.prepare('SELECT * FROM decisions WHERE project_id = ? ORDER BY at DESC'),
+  putDecision: db.prepare(
+    'INSERT INTO decisions (project_id, node_id, title, action, data, note, user_name, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, node_id) DO UPDATE SET title = excluded.title, action = excluded.action, data = excluded.data, note = excluded.note, user_name = excluded.user_name, at = excluded.at',
+  ),
+  delDecision: db.prepare('DELETE FROM decisions WHERE project_id = ? AND node_id = ?'),
+  startRun: db.prepare(`INSERT INTO analysis_runs (project_id, started_at, status, user_name, asked) VALUES (?, ?, 'running', ?, ?)`),
+  endRun: db.prepare('UPDATE analysis_runs SET finished_at = ?, status = ?, cost = ?, got = ?, parts = ?, error = ? WHERE id = ?'),
+  analysisRuns: db.prepare('SELECT * FROM analysis_runs WHERE project_id = ? ORDER BY id DESC'),
+  spentSince: db.prepare('SELECT (SELECT COALESCE(SUM(cost), 0) FROM analysis_runs WHERE started_at >= ?1) + (SELECT COALESCE(SUM(cost), 0) FROM tool_runs WHERE created_at >= ?1) AS n'),
   getVec: db.prepare('SELECT vec FROM embeddings WHERE key = ?'),
   putVec: db.prepare('INSERT OR REPLACE INTO embeddings (key, vec) VALUES (?, ?)'),
 };
@@ -299,7 +366,7 @@ export function tx<T>(fn: () => T): T {
 
 // Parsed results are read far more often than written, so keep the latest ones in memory.
 const resultCache = new Map<string, unknown>();
-const CACHE_MAX = 24;
+const CACHE_MAX = 64;
 
 export const store = {
   listProjects: (): Project[] => (q.list.all() as Row[]).map(toProject),
@@ -417,7 +484,26 @@ export const store = {
       q.setRun.run(run.summary, run.cost, JSON.stringify(run.data), id, projectId);
     });
   },
+  addCost: (projectId: string, cost: number): void => void q.addCost.run(cost, projectId),
   deleteRun: (projectId: string, id: string): boolean => Number(q.delRun.run(id, projectId).changes) > 0,
+
+  decisions: (projectId: string): Decision[] =>
+    (q.decisions.all(projectId) as Row[]).map((r) => ({ nodeId: r.node_id as string, title: r.title as string, action: r.action as string, data: JSON.parse(r.data as string), note: r.note as string, user: r.user_name as string, at: r.at as number })),
+  decide(projectId: string, d: Pick<Decision, 'nodeId' | 'title' | 'action' | 'data' | 'note'>): void {
+    q.putDecision.run(projectId, d.nodeId, d.title, d.action, JSON.stringify(d.data), d.note, actor().name, Date.now());
+  },
+  undecide: (projectId: string, nodeId: string): boolean => Number(q.delDecision.run(projectId, nodeId).changes) > 0,
+
+  startRun: (projectId: string, asked: unknown): number => Number(q.startRun.run(projectId, Date.now(), actor().name, JSON.stringify(asked)).lastInsertRowid),
+  endRun(id: number, r: { status: string; cost: number; got: unknown; parts: unknown; error: string | null }): void {
+    q.endRun.run(Date.now(), r.status, r.cost, r.got ? JSON.stringify(r.got) : null, r.parts ? JSON.stringify(r.parts) : null, r.error, id);
+  },
+  analysisRuns: (projectId: string): AnalysisRun[] =>
+    (q.analysisRuns.all(projectId) as Row[]).map((r) => ({
+      id: String(r.id), startedAt: r.started_at as number, finishedAt: (r.finished_at as number) ?? null, status: r.status as string, user: r.user_name as string, cost: r.cost as number,
+      asked: JSON.parse(r.asked as string), got: r.got ? JSON.parse(r.got as string) : null, parts: r.parts ? JSON.parse(r.parts as string) : null, error: (r.error as string) ?? null,
+    })),
+  spentSince: (at: number): number => (q.spentSince.get(at) as { n: number }).n,
 
   getVec(key: string): Float32Array | null {
     const r = q.getVec.get(key) as { vec: Uint8Array } | undefined;

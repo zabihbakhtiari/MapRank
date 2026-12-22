@@ -7,6 +7,10 @@ export interface CrawlOptions {
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (done: number, queued: number, url: string) => void;
+  /** Replaces the plain page request, for callers that need to see redirects and failures. */
+  fetcher?: typeof fetchText;
+  /** Every HTML page that was read, including the ones left out of the result (noindex, other canonical). */
+  onPage?: (page: PageRecord, html: string) => void;
 }
 
 export interface CrawlResult {
@@ -15,6 +19,9 @@ export interface CrawlResult {
   fetched: number;
   skipped: { url: string; reason: string }[];
   sitemapUrls: number;
+  sitemap: string[];
+  /** False when the page limit was reached with addresses still waiting. */
+  complete: boolean;
 }
 
 export async function fetchText(url: string, signal: AbortSignal | undefined, timeoutMs: number, accept: string): Promise<{ status: number; url: string; type: string; body: string } | null> {
@@ -115,11 +122,12 @@ function pathDepth(url: string): number {
 export async function crawlSite(startInput: string, opts: CrawlOptions): Promise<CrawlResult> {
   const withProto = /^https?:\/\//i.test(startInput) ? startInput : `https://${startInput}`;
   const concurrency = opts.concurrency ?? 12;
+  const get = opts.fetcher ?? fetchText;
   const skipped: CrawlResult['skipped'] = [];
 
   // Resolve the real home URL (protocol, www, redirects) before anything else.
-  let home = await fetchText(withProto, opts.signal, 20000, 'text/html,*/*');
-  if (!home && withProto.startsWith('https://')) home = await fetchText(withProto.replace('https://', 'http://'), opts.signal, 20000, 'text/html,*/*');
+  let home = await get(withProto, opts.signal, 20000, 'text/html,*/*');
+  if (!home && withProto.startsWith('https://')) home = await get(withProto.replace('https://', 'http://'), opts.signal, 20000, 'text/html,*/*');
   if (!home) throw new Error(`Could not reach ${startInput}. Check the address and that the site is online.`);
   if (home.status >= 400) throw new Error(`${startInput} answered with HTTP ${home.status}. The site may be blocking crawlers.`);
   const origin = new URL(home.url).origin;
@@ -162,7 +170,7 @@ export async function crawlSite(startInput: string, opts: CrawlOptions): Promise
       skipped.push({ url, reason: 'blocked by robots.txt' });
       return;
     }
-    const res = url === start && home ? home : await fetchText(url, opts.signal, 15000, 'text/html,application/xhtml+xml');
+    const res = url === start && home ? home : await get(url, opts.signal, 15000, 'text/html,application/xhtml+xml');
     fetched++;
     if (!res) {
       skipped.push({ url, reason: 'no response' });
@@ -183,6 +191,7 @@ export async function crawlSite(startInput: string, opts: CrawlOptions): Promise
     }
     if (pages.has(finalUrl)) return;
     const page = extractPage(res.body, finalUrl, depth, host);
+    opts.onPage?.(page, res.body);
     for (const l of page.links) enqueue(l.to, depth + 1);
     if (page.noindex) {
       skipped.push({ url: finalUrl, reason: 'noindex' });
@@ -229,5 +238,5 @@ export async function crawlSite(startInput: string, opts: CrawlOptions): Promise
   });
 
   home = null;
-  return { pages: [...pages.values()], start, fetched, skipped, sitemapUrls: sitemapUrls.length };
+  return { pages: [...pages.values()], start, fetched, skipped, sitemapUrls: sitemapUrls.length, sitemap: sitemapUrls, complete: next() === null };
 }

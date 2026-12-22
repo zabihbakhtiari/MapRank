@@ -1,13 +1,13 @@
 "use client";
 
-import { Box, ChevronLeft, ChevronRight, ExternalLink, Gauge, Maximize2, Minimize2, Minus, NotebookPen, Pause, Play, Plus, Scan, UnfoldHorizontal, FoldHorizontal, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowRight, Box, ChevronLeft, ChevronRight, ExternalLink, Gauge, Maximize2, Minimize2, Minus, NotebookPen, Pause, Play, Plus, Scan, UnfoldHorizontal, FoldHorizontal, Waypoints, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { STATUS_LABEL, useApi, type MapNode, type Project, type Status } from "@/lib/api";
+import { STATUS_LABEL, topicHref, useApi, type MapNode, type Project, type Status } from "@/lib/api";
 import type { MapHandle } from "./map-3d";
 import { MapMind, type MindHandle } from "./map-mind";
-import { DRAWER_REM } from "./topic-drawer";
-import { Notice, StatusDot, useUrlState } from "./ui";
+import { Notice, Plate, StatusDot, useUrlState } from "./ui";
 
 const Map3D = dynamic(() => import("./map-3d"), { ssr: false, loading: () => <div className="space absolute inset-0" /> });
 const NONE: MapNode[] = [];
@@ -65,21 +65,19 @@ export function MapView({ project }: { project: Project }) {
 
   if (error) return <Notice tone="error">{error}</Notice>;
   const label = `Topical map of ${project.name}. The Topics page lists the same content as a table.`;
-  const covered = selected ? DRAWER_REM : 0;
-  const pick = (id: string, panel?: "improve" | "notes") => set(panel ? { node: id, panel } : { node: id });
   return (
     <div className={big ? "fixed inset-0 z-30 flex flex-col bg-rail" : "relative flex min-h-[560px] flex-1 flex-col overflow-hidden rounded-[var(--card)] bg-surface shadow-[var(--shadow-card)] lg:min-h-[480px]"}>
       <div className="relative min-h-[420px] min-w-0 flex-1 lg:min-h-0">
         {nodes.length > 0 &&
           (mind ? (
-            <MapMind key={project.id} ref={map} nodes={nodes} selected={selected} dim={dim} onPick={pick} rightRem={covered} bars={bars} label={label} />
+            <MapMind key={project.id} ref={map} projectId={project.id} nodes={nodes} selected={selected} dim={dim} onClear={() => set({ node: null })} bars={bars} label={label} />
           ) : (
-            <Map3D ref={map as React.Ref<MapHandle>} nodes={nodes} selected={selected} dim={dim} onPick={pick} label={label} spin={spin} rightRem={covered} onFail={() => setNoWebgl(true)}>
+            <Map3D ref={map as React.Ref<MapHandle>} nodes={nodes} selected={selected} dim={dim} onPick={(id) => set({ node: id })} label={label} spin={spin} onFail={() => setNoWebgl(true)}>
               {node && (
                 <div className="on-light">
                   <div className="glass pop hidden items-center gap-1 rounded-xl p-1 sm:flex">
-                    <Quick icon={Gauge} label="Improvements" onClick={() => set({ panel: "improve" })} />
-                    <Quick icon={NotebookPen} label={node.notes ? `Notes (${node.notes})` : "Add note"} onClick={() => set({ panel: "notes" })} />
+                    <Quick icon={Gauge} label="Improvements" href={`${topicHref(project.id, node.id)}#improvements`} />
+                    <Quick icon={NotebookPen} label={node.notes ? `Notes (${node.notes})` : "Add note"} href={`${topicHref(project.id, node.id)}#notes`} />
                     {node.matchedUrl && (
                       <a href={node.matchedUrl} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-[0.88rem] font-semibold hover:bg-current/10">
                         <ExternalLink className="size-4 text-brand" aria-hidden /> Open page
@@ -104,7 +102,7 @@ export function MapView({ project }: { project: Project }) {
           </div>
         )}
 
-        <div ref={bars} className={`on-light absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-2 sm:inset-x-4 sm:bottom-4 ${selected ? "sm:pr-[31rem]" : ""}`}>
+        <div ref={bars} className={`on-light absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-2 sm:inset-x-4 sm:bottom-4`}>
           <Bar>
             <Tool icon={Minus} label="Zoom out" onClick={() => map.current?.zoom(1 / 1.35)} />
             <Tool icon={Plus} label="Zoom in" onClick={() => map.current?.zoom(1.35)} />
@@ -136,6 +134,15 @@ export function MapView({ project }: { project: Project }) {
             </span>
             <Tool icon={ChevronRight} label="Next topic" onClick={() => step(1)} />
           </Bar>
+          {node && (
+            <Link href={topicHref(project.id, node.id)} className="glass pop flex h-11 min-w-0 max-w-[min(26rem,100%)] items-center gap-2.5 rounded-xl pl-3 pr-2.5 text-[0.9rem] font-semibold hover:!border-brand">
+              <Plate code={node.code} />
+              <span className="min-w-0 truncate">{node.title}</span>
+              <span className="flex flex-none items-center gap-1 text-brand-deep">
+                Open <ArrowRight className="size-4" aria-hidden />
+              </span>
+            </Link>
+          )}
           {!noWebgl && (
             <Bar label="Map style">
               {(
@@ -171,10 +178,10 @@ function Tool({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string;
     </button>
   );
 }
-function Quick({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+function Quick({ icon: Icon, label, href }: { icon: LucideIcon; label: string; href: string }) {
   return (
-    <button onClick={onClick} className="flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[0.88rem] font-semibold hover:bg-current/10">
+    <Link href={href} className="flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[0.88rem] font-semibold hover:bg-current/10">
       <Icon className="size-4 text-brand" aria-hidden /> {label}
-    </button>
+    </Link>
   );
 }

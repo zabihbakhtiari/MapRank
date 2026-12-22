@@ -1,7 +1,8 @@
 import type { Intent, Keyword, MapKeyword, MapNode, PageRecord, SiteContext } from '../types.ts';
 import { groupPillars } from './cluster.ts';
 import { intentValue, pageTypeFor } from './intent.ts';
-import { clamp, containment, shortId, slugify, stems, titleCase } from './text.ts';
+import { GENERIC, NEAR_ME, clamp, containment, gist, shortId, slugify, stems, titleCase } from './text.ts';
+import { PRICE, type Role } from './business.ts';
 import { slugPhrase } from './understand.ts';
 import { Mat, breathe, centroid, dot, normalize } from './vec.ts';
 
@@ -10,12 +11,15 @@ export interface MapInput {
   keywords: Keyword[];
   raw: Mat; // embedding per keyword
   centred: Mat; // same, with the component every keyword shares removed
-  clusters: number[][]; // keyword indices, root keywords excluded
+  clusters: number[][]; // keyword indices, root and location keywords excluded
+  /** Keywords about one town each, already grouped by that town. */
+  towns: { name: string; members: number[] }[];
   rootMembers: number[];
   centralVec: Float32Array;
   contextVec: Float32Array;
-  geoVec: Float32Array | null; // "place name" direction in centred space
   localSite: boolean;
+  /** The main area, for naming the pillar that holds the towns. */
+  area: string;
 }
 
 export interface BuiltMap {
@@ -31,30 +35,19 @@ interface Draft {
   cent: Float32Array;
   ccent: Float32Array;
   volume: number | null;
+  local: number | null | undefined;
   weight: number;
   kd: number | null;
   intent: Intent;
-  geo: boolean;
+  town: string | null;
 }
 
 const QUESTION = /^(how|what|why|when|where|who|which|can|does|do|is|are|should|will)\b/;
-const NEAR_ME = /\b(near me|nearby|in my area|close to me|near you)\b/;
 const LOCATION_PAGE = 'Location / service-area page';
-const GEO_MIN = 0.3;
-/** Trailing tokens that mark a location variant even when the embedding signal is weak. */
-const GEO_TAIL = new Set(
-  `al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy dc
-alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada hampshire jersey mexico york carolina dakota ohio oklahoma oregon pennsylvania tennessee texas utah vermont virginia washington wisconsin wyoming
-uk usa england scotland wales ireland canada australia india pakistan dubai uae singapore zealand africa germany france spain italy netherlands philippines nigeria kenya malaysia
-london manchester birmingham leeds glasgow liverpool bristol sheffield edinburgh cardiff toronto vancouver montreal calgary ottawa sydney melbourne brisbane perth adelaide auckland mumbai delhi bangalore chennai hyderabad kolkata pune karachi lahore islamabad dublin chicago houston phoenix philadelphia dallas austin seattle denver boston atlanta miami orlando tampa portland vegas nashville memphis detroit baltimore charlotte honolulu okc nyc zurich`
-    .split(/\s+/)
-    .filter(Boolean),
-);
-const AMBIGUOUS_TAIL = new Set(['in', 'or', 'me', 'ok', 'hi', 'id', 'la', 'de', 'pa', 'ma', 'co', 'oh', 'al', 'mexico', 'jersey', 'york', 'washington', 'georgia', 'india']);
-const MAX_LOCATION_TOPICS = 12;
+const MAX_LOCATION_TOPICS = 24;
 
-function draftCluster(members: number[], input: MapInput): Draft {
-  const { keywords, raw, centred, geoVec } = input;
+function draftCluster(members: number[], input: MapInput, town: string | null = null): Draft {
+  const { keywords, raw, centred } = input;
   const cent = centroid(raw, members);
   const ccent = centroid(centred, members);
   let maxVol = 0;
@@ -72,7 +65,7 @@ function draftCluster(members: number[], input: MapInput): Draft {
     const words = k.kw.split(' ').length;
     const shortness = 1 - clamp((words - 1) / 6, 0, 1);
     // a question makes a fine article title but a poor name for a whole topic
-    const penalty = QUESTION.test(k.kw) && members.length > 1 ? 0.12 : 0;
+    const penalty = (QUESTION.test(k.kw) && members.length > 1 ? 0.12 : 0) + (NEAR_ME.test(k.kw) ? 0.3 : 0);
     // without measured volume, how central and how plain a phrase is matters more than how often it was suggested
     const s = maxVol > 0 ? 0.5 * demand + 0.3 * central + 0.2 * shortness - penalty : 0.25 * demand + 0.42 * central + 0.33 * shortness - penalty;
     if (s > bestScore) {
@@ -80,13 +73,12 @@ function draftCluster(members: number[], input: MapInput): Draft {
       primary = m;
     }
   }
-  let volume: number | null = null;
   let weight = 0;
-  for (const m of members) {
-    const v = keywords[m].volume;
-    if (v !== null) volume = (volume ?? 0) + v;
-    weight += keywords[m].weight;
-  }
+  for (const m of members) weight += keywords[m].weight;
+  // the most searched keyword stands for the topic: adding up variants would count the same people twice
+  const volume = strongest(members.map((m) => keywords[m].volume));
+  const measured = members.filter((m) => keywords[m].at !== undefined);
+  const local = measured.length ? strongest(measured.map((m) => mainLocal(keywords[m]))) : undefined;
   // the intent most of the demand has, not just the label of one keyword
   const tally = new Map<Intent, number>();
   for (const m of members) {
@@ -96,24 +88,40 @@ function draftCluster(members: number[], input: MapInput): Draft {
   let intent: Intent = keywords[primary].intent;
   let top = 0;
   for (const [i, v] of tally) if (v > top) [intent, top] = [i, v];
-  const nearMe = members.filter((m) => NEAR_ME.test(keywords[m].kw)).length >= members.length * 0.6;
-  const tailHits = members.filter((m) => {
-    const toks = keywords[m].kw.split(' ');
-    const last = toks[toks.length - 1];
-    // an ambiguous tail only counts with a second place-like token before it, e.g. "wilmington nc"
-    return GEO_TAIL.has(last) && (!AMBIGUOUS_TAIL.has(last) || toks.length >= 4);
-  }).length;
-  const geo = nearMe || tailHits >= members.length / 2 || (geoVec !== null && tailHits > 0 && dot(ccent, geoVec) >= GEO_MIN - 0.08) || (geoVec !== null && dot(ccent, geoVec) >= GEO_MIN);
-  if (geo) intent = 'transactional';
-  return { members, primary, cent, ccent, volume, weight, kd: keywords[primary].kd, intent, geo };
+  if (town) intent = 'transactional';
+  return { members, primary, cent, ccent, volume, local, weight, kd: keywords[primary].kd, intent, town };
+}
+
+const strongest = (values: (number | null)[]): number | null => values.reduce<number | null>((a, b) => (b !== null && (a === null || b > a) ? b : a), null);
+
+/** Searches in the first place that was measured, which is the main area. */
+const mainLocal = (k: Keyword): number | null => {
+  const v = k.at && Object.values(k.at)[0];
+  return v ?? null;
+};
+
+interface Counted { volume: number | null; local?: number | null }
+/**
+ * The one count a list is compared by. Searches in a town and searches in a country are never put on the same scale:
+ * the town is used when enough of the list was counted there, otherwise the country is used for all of it.
+ */
+export function countBy(list: Counted[]): { local: boolean; of: (x: Counted) => number | null } {
+  const there = list.filter((x) => x.local != null).length;
+  const local = there >= Math.max(3, list.length * 0.2);
+  return { local, of: (x) => (local ? (x.local ?? null) : x.volume) };
+}
+/** Most searched first. Where the first count is missing, the country decides among those, after all the others. */
+export function mostSearched<T extends Counted>(list: T[]): (a: T, b: T) => number {
+  const by = countBy(list);
+  return (a, b) => (by.of(b) ?? -1) - (by.of(a) ?? -1) || (b.volume ?? -1) - (a.volume ?? -1);
 }
 
 function toMapKeywords(members: number[], keywords: Keyword[]): MapKeyword[] {
   return members
     .map((m) => keywords[m])
     .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1) || b.weight - a.weight)
-    .slice(0, 30)
-    .map((k) => ({ kw: k.kw, volume: k.volume, kd: k.kd, intent: k.intent, rankUrl: k.rankUrl, rankPos: k.rankPos }));
+    .slice(0, 40)
+    .map((k) => ({ kw: k.kw, volume: k.volume, ...(k.at ? { local: mainLocal(k) } : {}), kd: k.kd, intent: k.intent, rankUrl: k.rankUrl, rankPos: k.rankPos }));
 }
 
 /** Turns keyword clusters into a three-level map: central entity, pillars (hubs) and topics (spokes). */
@@ -121,8 +129,9 @@ export function buildMap(input: MapInput): BuiltMap {
   const { context, keywords, raw, clusters, rootMembers, centralVec, contextVec } = input;
   const dim = raw.dim;
   const notes: string[] = [];
-  const drafts = clusters.map((c) => draftCluster(c, input));
-  const demandOf = (d: Draft) => d.volume ?? d.weight * 10;
+  const rest = clusters.map((c) => draftCluster(c, input));
+  const counted = countBy(rest);
+  const demandOf = (d: Draft) => counted.of(d) ?? d.weight * 10;
 
   const used = new Set<string>();
   const makeId = (kw: string) => {
@@ -155,8 +164,8 @@ export function buildMap(input: MapInput): BuiltMap {
 
   // Root: the central entity and its plain rewordings belong to the home page.
   const rootId = makeId('root:' + context.centralEntity);
-  let rootVolume: number | null = null;
-  for (const m of rootMembers) if (keywords[m].volume !== null) rootVolume = (rootVolume ?? 0) + keywords[m].volume!;
+  const rootVolume = strongest(rootMembers.map((m) => keywords[m].volume));
+  const rootMeasured = rootMembers.filter((m) => keywords[m].at !== undefined);
   const rootKw = rootMembers.find((m) => keywords[m].kw === context.centralEntity);
   nodes.push({
     id: rootId,
@@ -173,6 +182,7 @@ export function buildMap(input: MapInput): BuiltMap {
     keywords: toMapKeywords(rootMembers, keywords),
     keywordCount: rootMembers.length,
     volume: rootVolume,
+    ...(rootMeasured.length ? { local: strongest(rootMeasured.map((m) => mainLocal(keywords[m]))) } : {}),
     kd: rootKw !== undefined ? keywords[rootKw].kd : null,
     ...blank(),
   });
@@ -199,7 +209,9 @@ export function buildMap(input: MapInput): BuiltMap {
       primaryKeyword: kw,
       slug,
       intent: d.intent,
-      pageType: d.geo ? LOCATION_PAGE : pageTypeFor(kw, d.intent, level === 'pillar'),
+      pageType: d.town ? LOCATION_PAGE : pageTypeFor(kw, d.intent, level === 'pillar'),
+      ...(d.town ? { place: d.town } : {}),
+      ...(d.local !== undefined ? { local: d.local } : {}),
       keywords: toMapKeywords(d.members, keywords),
       keywordCount: d.members.length,
       volume: d.volume,
@@ -214,7 +226,6 @@ export function buildMap(input: MapInput): BuiltMap {
   };
 
   // Topic pillars: everything that is not a location variant.
-  const rest = drafts.filter((d) => !d.geo);
   const cents = new Mat(rest.length, dim);
   rest.forEach((d, i) => cents.setRow(i, d.ccent));
   const demand = rest.map(demandOf);
@@ -284,25 +295,26 @@ export function buildMap(input: MapInput): BuiltMap {
     }
   });
 
-  // Location variants get one pillar of their own, capped, so city names never flood the map.
-  const geo = drafts.filter((d) => d.geo).sort((a, b) => demandOf(b) - demandOf(a));
-  if (geo.length) {
-    const nearMe = geo.find((d) => NEAR_ME.test(keywords[d.primary].kw));
-    const hub = nearMe ?? geo[0];
+  // Towns get one pillar of their own, one topic for each town, so place names never flood the map.
+  const towns = input.towns.map((t) => draftCluster(t.members, input, titleCase(t.name.toLowerCase()))).sort((a, b) => demandOf(b) - demandOf(a));
+  if (towns.length) {
     const section: MapNode['section'] = input.localSite ? 'core' : 'outer';
-    const hubKw = keywords[hub.primary].kw;
-    const pillarId = makeId(hubKw);
-    const pillarSlug = uniqueSlug('/' + slugify(hubKw));
-    addNode(hub, 'pillar', pillarId, rootId, pillarSlug, section);
-    const others = geo.filter((d) => d !== hub);
-    for (const d of others.slice(0, MAX_LOCATION_TOPICS)) {
-      const kw = keywords[d.primary].kw;
-      addNode(d, 'cluster', makeId(kw), pillarId, uniqueSlug(`${pillarSlug}/${slugify(kw)}`), section);
+    const kept = towns.slice(0, MAX_LOCATION_TOPICS);
+    const hub = kept[0];
+    const pillarId = makeId(`areas:${context.centralEntity}`);
+    const pillarSlug = uniqueSlug('/service-areas');
+    if (kept.length > 1) {
+      addNode(hub, 'pillar', pillarId, rootId, pillarSlug, section);
+      const node = nodes.at(-1)!;
+      Object.assign(node, { title: 'Areas you serve', primaryKeyword: `${context.centralEntity} ${input.area}`.trim(), keywords: [], keywordCount: 0, volume: null, kd: null, place: input.area || null });
+      if ('local' in node) node.local = null;
     }
-    const dropped = Math.max(0, others.length - MAX_LOCATION_TOPICS);
-    notes.push(
-      `Location searches are grouped under "${titleCase(hubKw)}"${dropped ? `, showing the ${MAX_LOCATION_TOPICS} strongest and leaving out ${dropped} more` : ''}. Keep only the areas you actually serve and dismiss the rest.`,
-    );
+    for (const d of kept) {
+      const kw = keywords[d.primary].kw;
+      if (kept.length > 1) addNode(d, 'cluster', makeId(kw), pillarId, uniqueSlug(`${pillarSlug}/${slugify(d.town!)}`), section);
+      else addNode(d, 'pillar', makeId(kw), rootId, uniqueSlug(`/${slugify(kw)}`), section);
+    }
+    if (towns.length > kept.length) notes.push(`The map shows the ${kept.length} strongest towns and leaves out ${towns.length - kept.length} more.`);
   }
 
   const out = new Mat(nodes.length, dim);
@@ -337,18 +349,19 @@ export async function mapCoverage(
   lexicalOnly: boolean,
   centralEntity: string,
   authority: Float32Array,
+  roles: Map<string, Role>,
 ): Promise<Coverage> {
   const pageNode = new Int32Array(pages.length).fill(-1);
   const pageScore = new Float32Array(pages.length);
   if (!pages.length) return { pageNode, pageScore };
 
-  const pageStems = pages.map((p) => new Set(stems(`${cleanTitles.get(p.url) ?? p.title} ${p.h1} ${slugPhrase(p.url)}`)));
+  const pageStems = pages.map((p) => new Set(gist(`${cleanTitles.get(p.url) ?? p.title}. ${p.h1}. ${slugPhrase(p.url)}`)));
   const titleStems = pages.map((p) => new Set(stems(cleanTitles.get(p.url) ?? p.title)).size);
   const urlIndex = new Map(pages.map((p, i) => [p.url, i]));
   const norm = (u: string) => u.replace(/\/$/, '').replace(/^http:/, 'https:').replace('://www.', '://');
   const urlIndexLoose = new Map(pages.map((p, i) => [norm(p.url), i]));
   // the hashed fallback has no notion of meaning, so lean on wording more
-  const centralStems = new Set(stems(centralEntity));
+  const centralStems = new Set(gist(centralEntity));
   const wSem = lexicalOnly ? 0.45 : 0.7;
   const wLex = 1 - wSem;
 
@@ -386,8 +399,12 @@ export async function mapCoverage(
       }
       continue;
     }
-    const allStems = stems(node.primaryKeyword);
+    const allStems = gist(node.primaryKeyword.replace(NEAR_ME, ' '));
     const distinct = allStems.filter((t) => !centralStems.has(t));
+    const wantsPrice = distinct.includes('price') || PRICE.test(node.primaryKeyword);
+    const buying = node.intent === 'transactional' || node.intent === 'commercial';
+    const asks = QUESTION.test(node.primaryKeyword);
+    const town = node.level === 'cluster' && node.place ? stems(node.place) : null;
     const kwStems = distinct.length ? distinct : allStems;
     // ranking evidence: which pages already rank for this topic's keywords
     const ranked = new Map<number, { n: number; best: number }>();
@@ -408,9 +425,24 @@ export async function mapCoverage(
       const lex = containment(kwStems, pageStems[i]);
       let s = wSem * (0.62 * Math.max(0, sem) + 0.38 * csem) + wLex * lex;
       // a page only counts as a match with some evidence beyond sharing the site's subject
-      if (lex === 0 && csem < 0.5) s = Math.min(s, WEAK - 0.01);
+      const related = lex > 0 || csem >= 0.5;
+      if (!related) s = Math.min(s, WEAK - 0.01);
+      const role = roles.get(pages[i].url);
+      // the page has to be the right kind of page, not just use the right words
+      if (role === 'utility' || role === 'media') s = Math.min(s, WEAK - 0.02);
+      if (wantsPrice && !town) s += role === 'pricing' ? 0.16 : role === 'article' ? -0.02 : -0.08;
+      else if (role === 'pricing') s -= 0.06;
+      if (buying && !asks && role === 'article') s -= 0.07;
+      if (asks && role === 'article') s += 0.03;
+      // a town page is only ever the answer for its town
+      if (role === 'location' && !node.place) s = Math.min(s, WEAK - 0.02);
+      if (role === 'index' && node.level === 'cluster') s -= 0.08;
+      if (town) s = town.every((w) => pageStems[i].has(w)) ? Math.max(s, role === 'location' ? 0.86 : 0.62) : Math.min(s, WEAK - 0.02);
+      if (node.level === 'pillar' && node.place && !node.keywordCount) s = role === 'index' && /areas?|locations?|suburbs/.test(pages[i].url) ? 0.8 : Math.min(s, WEAK - 0.02);
       const r = ranked.get(i);
-      if (r) s = Math.max(s, r.best <= 20 ? 0.72 + Math.min(0.2, r.n * 0.04) : 0.56);
+      // Google already ranking a page is good evidence, unless it is plainly the wrong kind of page. Far down the
+      // results Google also lists pages about something else, for want of a better one, and that says nothing.
+      if (r && !(wantsPrice && role !== 'pricing') && !town && (role !== 'location' || node.place)) s = Math.max(s, related && r.best <= 20 ? 0.72 + Math.min(0.2, r.n * 0.04) : related || r.best <= 10 ? 0.56 : 0);
       // A hub has to be about the whole pillar. A long title that merely contains its words is about something narrower.
       const hub = node.level === 'pillar' && !r ? s - 0.22 * (1 - Math.min(1, (allStems.length + 2) / Math.max(1, titleStems[i]))) : s;
       if (hub >= WEAK - 0.06) scored.push({ i, s: hub });
@@ -447,11 +479,12 @@ export async function mapCoverage(
 /** 0..100: how much a topic is worth working on next. Gaps in the core section with real demand come first. */
 /** `placeless`: the site has no areas to serve (a publisher, a software product), so "near me" pages would not help it. */
 export function scorePriorities(nodes: MapNode[], placeless: boolean): void {
+  const counted = countBy(nodes.filter((n) => n.level !== 'root'));
   let maxVol = 0;
   let maxCount = 0;
   for (const n of nodes) {
     if (n.level === 'root') continue;
-    maxVol = Math.max(maxVol, n.volume ?? 0);
+    maxVol = Math.max(maxVol, counted.of(n) ?? 0);
     maxCount = Math.max(maxCount, n.keywordCount);
   }
   for (const n of nodes) {
@@ -461,7 +494,8 @@ export function scorePriorities(nodes: MapNode[], placeless: boolean): void {
     }
     const byCount = Math.log1p(n.keywordCount) / Math.log1p(Math.max(2, maxCount));
     // no measured volume means unknown, not zero: fall back to how many searches the topic gathers
-    const demand = maxVol > 0 && n.volume !== null ? Math.log1p(n.volume) / Math.log1p(maxVol) : maxVol > 0 ? 0.25 + 0.3 * byCount : byCount;
+    const searches = counted.of(n);
+    const demand = maxVol > 0 && searches !== null ? Math.log1p(searches) / Math.log1p(maxVol) : maxVol > 0 ? 0.25 + 0.3 * byCount : byCount;
     const ease = n.kd === null ? 0.5 : 1 - n.kd / 100;
     const base = 0.42 * demand + 0.18 * ease + 0.18 * intentValue(n.intent) + 0.14 * (n.section === 'core' ? 1 : 0.35) + 0.08 * (n.level === 'pillar' ? 1 : 0.4);
     const need = n.status === 'gap' ? 1 : n.status === 'weak' ? 0.75 : 0.3;

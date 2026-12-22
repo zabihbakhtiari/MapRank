@@ -8,11 +8,11 @@ import { expandKeywords } from './engine/expand.ts';
 import { normalizeUrl, siteKey } from './engine/extract.ts';
 import { classifyIntent } from './engine/intent.ts';
 import { containment, normalizeKeyword, shortId, stems } from './engine/text.ts';
+import { mapOf, mapStamp } from './topics.ts';
 import { ADMIN, byTab, notFound, paged, sendCsv, withState, type Query } from './lists.ts';
 import { MARKETS, type LinkSuggestion, type MapNode, type MergeSuggestion, type PageSummary, type Project, type Summary } from './types.ts';
 import { load } from 'cheerio/slim';
 
-const mapOf = (id: string) => store.getResult<MapNode[]>(id, 'map') ?? [];
 const pagesOf = (id: string) => store.getResult<PageSummary[]>(id, 'pages') ?? [];
 const linksOf = (id: string) => store.getResult<LinkSuggestion[]>(id, 'links') ?? [];
 const mergesOf = (id: string) => store.getResult<MergeSuggestion[]>(id, 'merges') ?? [];
@@ -40,12 +40,12 @@ export interface SiteFix extends Fix {
   nodeTitle: string | null;
 }
 const RANK: Record<Level, number> = { high: 0, medium: 1, low: 2 };
-const found = new Map<string, { at: number | null; fixes: SiteFix[]; pages: number }>();
+const found = new Map<string, { at: string; fixes: SiteFix[]; pages: number }>();
 const fixId = (url: string, check: string) => `${shortId(url)}#${check}`;
 
 /** Everything the saved crawl shows is wrong with a page. Worked out once for each analysis. */
 function allFixes(projectId: string) {
-  const at = store.getProject(projectId)?.analyzedAt ?? null;
+  const at = mapStamp(projectId);
   const had = found.get(projectId);
   if (had && had.at === at) return had;
   const summaries = new Map(pagesOf(projectId).map((p) => [p.url, p]));
@@ -136,7 +136,7 @@ async function improveTopic(projectId: string, node: MapNode) {
 }
 
 // ── Tools ─────────────────────────────────────────────────────────────────────
-class Refused extends Error {
+export class Refused extends Error {
   code: number;
   constructor(message: string, code = 400) {
     super(message);
@@ -144,13 +144,13 @@ class Refused extends Error {
   }
 }
 
-async function needCredit(price: number) {
+export async function needCredit(price: number) {
   if (!dfsConfigured()) throw new Refused('This needs a DataForSEO account. Add the login and password to apps/api/.env and restart.');
   const left = await credit();
   if (left !== null && left < price) throw new Refused(`This costs about $${price.toFixed(3)} and the DataForSEO balance is $${left.toFixed(2)}. Top it up first.`, 402);
 }
 
-function hostOf(raw: unknown): string {
+export function hostOf(raw: unknown): string {
   const s = String(raw ?? '').trim().toLowerCase();
   try {
     const u = new URL(/^https?:\/\//.test(s) ? s : `https://${s}`);
@@ -161,10 +161,10 @@ function hostOf(raw: unknown): string {
   throw new Refused('Enter a website address, for example example.com.');
 }
 
-const ownHost = (p: Project) => (p.mode === 'existing' ? siteKey(new URL(p.domain).host) : null);
+export const ownHost = (p: Project) => (p.mode === 'existing' ? siteKey(new URL(p.domain).host) : null);
 /** Sites that show up for everything. They take a place in the results, but nobody competes with them for customers. */
-const GENERAL = /(^|\.)(facebook|instagram|youtube|tiktok|linkedin|pinterest|reddit|quora|wikipedia|wikihow|amazon|ebay|gumtree|craigslist|yelp|yellowpages|truelocal|localsearch|hotfrog|mapquest|tripadvisor|trustpilot|google|apple|medium|x|twitter)\.[a-z.]{2,6}$/;
-const sameSite = (domain: string, own: string | null) => own !== null && (siteKey(domain) === own || domain.endsWith('.' + own));
+export const GENERAL = /(^|\.)(facebook|instagram|youtube|tiktok|linkedin|pinterest|reddit|quora|wikipedia|wikihow|amazon|ebay|gumtree|craigslist|yelp|yellowpages|truelocal|localsearch|hotfrog|mapquest|tripadvisor|trustpilot|google|apple|medium|x|twitter)\.[a-z.]{2,6}$/;
+export const sameSite = (domain: string, own: string | null) => own !== null && (siteKey(domain) === own || domain.endsWith('.' + own));
 
 /** Finds the topic a phrase belongs to. */
 // different words for the same question: what is it worth, what does it cost
@@ -172,7 +172,7 @@ const PRICE = new Set(['worth', 'value', 'cost', 'rate', 'price', 'pay'].flatMap
 const PASSING = new Set(['today', 'current', 'now', 'much', 'latest', 'per'].flatMap((w) => stems(w)));
 const gist = (text: string) => [...new Set(stems(text).filter((w) => !PASSING.has(w)).map((w) => (PRICE.has(w) ? 'price' : w)))];
 
-function topicFinder(projectId: string) {
+export function topicFinder(projectId: string) {
   const exact = new Map<string, MapNode>();
   const loose = new Map<string, MapNode>();
   const key = (kw: string) => [...new Set(stems(kw))].sort().join(' ');
@@ -462,16 +462,16 @@ function runView(p: Project, { tool, query, createdAt }: RunInfo, data: unknown)
   return data;
 }
 
+export const refuse = (reply: FastifyReply, e: unknown) => {
+  if (e instanceof Refused) return reply.code(e.code).send({ error: e.message });
+  const text = e instanceof Error ? e.message : '';
+  if (text.startsWith('DataForSEO')) return reply.code(422).send({ error: `${text.replace(/^DataForSEO: /, 'DataForSEO answered: ')}` });
+  if (e instanceof Error && e.name === 'TimeoutError') return reply.code(422).send({ error: 'The data source took too long to answer. Try again.' });
+  throw e;
+};
+
 export function registerTools(app: FastifyInstance) {
   type P = { Params: { id: string; nodeId: string; noteId: string; tool: string; runId: string }; Querystring: Query };
-  const refuse = (reply: FastifyReply, e: unknown) => {
-    if (e instanceof Refused) return reply.code(e.code).send({ error: e.message });
-    const text = e instanceof Error ? e.message : '';
-    if (text.startsWith('DataForSEO')) return reply.code(422).send({ error: `${text.replace(/^DataForSEO: /, 'DataForSEO answered: ')}` });
-    if (e instanceof Error && e.name === 'TimeoutError') return reply.code(422).send({ error: 'The data source took too long to answer. Try again.' });
-    throw e;
-  };
-
   // improvements
   app.get<P>('/projects/:id/improve', async (req, reply) => {
     const id = req.params.id;

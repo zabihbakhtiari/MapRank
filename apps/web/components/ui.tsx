@@ -102,7 +102,7 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
     setText(value);
   }
   return (
-    <label className="relative block w-full max-w-xs">
+    <label className="relative block w-full sm:max-w-xs">
       <span className="sr-only">{placeholder}</span>
       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
       <input

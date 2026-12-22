@@ -25,7 +25,7 @@ interface SigninRow {
   location: string;
   device: string;
 }
-const ENTITY: Record<string, string> = { project: "project", topic: "topic", link: "link suggestion", merge: "combine suggestion", fix: "improvement", note: "note on", tool: "tool", user: "person" };
+const ENTITY: Record<string, string> = { project: "project", topic: "topic", link: "link suggestion", merge: "combine suggestion", fix: "improvement", note: "note on", tool: "tool", user: "person", monitoring: "monitoring of", setting: "setting", keyword: "keyword", rival: "competitor", issue: "technical problem", plan: "plan", recommendation: "suggestion", task: "task", report: "report" };
 
 export function ActivityLog() {
   const { get, set } = useUrlState();
@@ -44,6 +44,7 @@ export function ActivityLog() {
         { key: "projects", label: "Projects", count: t?.projects },
         { key: "suggestions", label: "Suggestions", count: t?.suggestions },
         { key: "notes", label: "Notes and tools", count: t?.notes },
+        { key: "monitoring", label: "Monitoring", count: t?.monitoring },
         { key: "people", label: "People", count: t?.people },
       ];
   return (
@@ -66,7 +67,7 @@ export function ActivityLog() {
       <section className="panel overflow-hidden" aria-label={signins ? "Sign-ins" : "Changes"}>
         <div className="flex flex-wrap items-center justify-between gap-x-6 border-b border-line px-[1.15rem]">
           <Tabs label="Filter" value={tab} tabs={tabs} onChange={(k) => set({ tab: k === "all" ? null : k, page: null })} />
-          <div className="w-full pb-2.5 sm:w-64 sm:pb-0">
+          <div className="w-full py-2 sm:w-64">
             <SearchBox value={get("q")} onChange={(q) => set({ q, page: null })} placeholder={signins ? "Search email, IP or device" : "Search person or item"} />
           </div>
         </div>

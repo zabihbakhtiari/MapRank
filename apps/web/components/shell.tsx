@@ -1,14 +1,17 @@
 "use client";
 
-import { Activity, ArrowLeft, Bell, ChevronsUpDown, Database, FolderKanban, LogOut, Menu, Plus, Search, Settings, TriangleAlert, Users, X, type LucideIcon } from "lucide-react";
+import { Activity, ArrowLeft, Bell, ChevronDown, ChevronsUpDown, Database, FolderKanban, LogOut, Menu, Plus, Search, Settings, TriangleAlert, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { can, fmt, post, useApi, type AuthState, type Health, type Project, type User } from "@/lib/api";
+import { can, fmt, invalidate, post, useApi, type AuthState, type Health, type Project, type User } from "@/lib/api";
+import { monitorHref, type MonitorState } from "@/lib/monitor";
 import { Mark } from "./art";
+import { MONITOR_ICON, VIEWS } from "./monitor/views";
 import { Palette, ProjectTile } from "./palette";
-import { sectionHref, sectionsFor } from "./sections";
+import { GROUPS, sectionHref, sectionsFor } from "./sections";
 import { Avatar, Notice } from "./ui";
+import { Greeting, LocalTime } from "./welcome";
 
 const MeContext = createContext<User | null>(null);
 /** The signed-in person. Only used inside the shell, which never renders without one. */
@@ -45,13 +48,15 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-const TITLES: Record<string, string> = { "/": "Projects", "/new": "New topical map", "/team": "People", "/activity": "Activity", "/profile": "Your profile" };
+const TITLES: Record<string, string> = { "/new": "New topical map", "/team": "People", "/activity": "Activity", "/profile": "Your profile", "/monitor": "SEO Monitoring" };
 
 function Frame({ user, children }: { user: User; children: ReactNode }) {
   const pathname = usePathname();
   const params = useSearchParams();
-  const activeId = pathname === "/project" ? params.get("id") : null;
-  const view = params.get("view") || "overview";
+  const topic = pathname === "/topic";
+  const inside = topic || pathname === "/project";
+  const activeId = inside ? params.get("id") : null;
+  const view = topic ? "topics" : params.get("view") || "overview";
   const { data, reload } = useApi<{ projects: Project[] }>("/projects");
   // archived projects are not in the list, so the open one is read on its own
   const { data: opened } = useApi<{ project: Project }>(activeId ? `/projects/${activeId}` : null);
@@ -62,6 +67,13 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
   const project = activeId ? (opened?.project.id === activeId ? opened.project : projects.find((p) => p.id === activeId)) : undefined;
   const anyRunning = projects.some((p) => p.status === "running");
   const unopened = projects.filter((p) => p.unopened);
+  const monitoring = pathname === "/monitor";
+  const { data: monitor } = useApi<MonitorState>("/monitor/state");
+  // the project menu needs the room, so the monitoring pages fold away there until someone asks for them
+  const [unfold, setUnfold] = useState<{ on: string; open: boolean } | null>(null);
+  const showMonitor = unfold?.on === pathname ? unfold.open : !inside;
+  const monitorId = params.get("id");
+  const waiting = monitor ? Object.values(monitor.badges).reduce((s, n) => s + n, 0) : 0;
 
   // keep the list fresh while something is running
   useEffect(() => {
@@ -69,6 +81,12 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
     const t = setInterval(reload, 2000);
     return () => clearInterval(t);
   }, [anyRunning, reload]);
+
+  // new alerts and tasks show up without a reload
+  useEffect(() => {
+    const t = setInterval(() => document.visibilityState === "visible" && invalidate("/monitor/state"), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -99,7 +117,7 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
       {open && <div className="fixed inset-0 z-30 bg-rail/60 lg:hidden" onClick={close} aria-hidden />}
 
       <aside
-        className={`on-rail fixed inset-y-0 left-0 z-40 flex w-[248px] flex-none flex-col bg-rail text-rail-ink transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] lg:visible lg:sticky lg:top-6 lg:m-3 lg:mr-0 lg:h-[calc(100dvh-24px-1.5rem)] lg:w-[12.6rem] lg:translate-x-0 wide:w-[14.5rem] lg:rounded-[18px] ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
+        className={`on-rail fixed inset-y-0 left-0 z-40 flex w-[248px] flex-none flex-col bg-rail text-rail-ink transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] lg:visible lg:sticky lg:top-6 lg:m-3 lg:mr-0 lg:h-[calc(100dvh-24px-1.5rem)] lg:w-[13.6rem] lg:translate-x-0 wide:w-[14.5rem] lg:rounded-[18px] ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
         aria-label="Main menu"
       >
         <div className="flex h-16 flex-none items-center justify-between px-4">
@@ -123,13 +141,31 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
               </>
             )}
           </nav>
+          <nav aria-label="SEO Monitoring" className="mt-2.5 border-t border-rail-line pt-2.5">
+            <button className="flex h-11 w-full items-center gap-2.5 rounded-[10px] px-3 text-left font-medium text-rail-dim transition-colors hover:bg-rail-2/60 hover:text-rail-ink lg:h-[2.2rem] lg:text-[0.92rem]" aria-expanded={showMonitor} onClick={() => setUnfold({ on: pathname, open: !showMonitor })}>
+              <MONITOR_ICON className="size-[1.15rem] flex-none" strokeWidth={1.9} aria-hidden />
+              <span className="flex-1 whitespace-nowrap">SEO Monitoring</span>
+              {!showMonitor && waiting > 0 && (
+                <span className="count">
+                  {waiting}
+                  <span className="sr-only"> not opened yet</span>
+                </span>
+              )}
+              {(showMonitor || waiting === 0) && <ChevronDown className={`size-4 flex-none transition-transform ${showMonitor ? "" : "-rotate-90"}`} aria-hidden />}
+            </button>
+            {showMonitor && (
+              <div className="mt-0.5 space-y-0.5">
+                {VIEWS.map((v) => item(monitorHref(v.key, v.key === "projects" ? null : monitoring || inside ? monitorId : null), v.icon, v.short ?? v.label, monitoring && (params.get("view") || "projects") === v.key, v.badge && monitor?.badges[v.badge]))}
+              </div>
+            )}
+          </nav>
           {project && (
             <nav aria-label="This project">
-              {(["site", "tools"] as const).map((group) => (
-                <div key={group} className="mt-2.5 space-y-0.5 border-t border-rail-line pt-2.5">
-                  {group === "tools" && <p className="px-3 pb-1 text-[0.8rem] font-semibold text-rail-dim">Tools</p>}
+              {GROUPS.map((g) => (
+                <div key={g.key} className="mt-2.5 space-y-0.5 border-t border-rail-line pt-2.5">
+                  {g.label && <p className="px-3 pb-1 text-[0.8rem] font-semibold text-rail-dim">{g.label}</p>}
                   {sectionsFor(project.mode)
-                    .filter((s) => s.group === group)
+                    .filter((s) => s.group === g.key)
                     .map((s) => item(sectionHref(project.id, s.key), s.icon, s.label, s.key === view))}
                 </div>
               ))}
@@ -166,15 +202,17 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
                   <ChevronsUpDown className="size-4 flex-none text-ink-3 group-hover:text-ink" aria-hidden />
                 </button>
               ) : (
-                (TITLES[pathname] ?? "MapRank")
+                (TITLES[pathname] ?? (pathname === "/" ? <Greeting name={user.name} /> : "MapRank"))
               )}
             </h1>
-            {pathname !== "/" && (
-              <Link href="/" className="group mt-1 inline-flex items-center gap-2 text-[0.8667rem] text-ink-2 hover:text-ink">
+            {pathname === "/" ? (
+              <LocalTime first={data ? projects.length === 0 : false} />
+            ) : (
+              <Link href={topic && activeId ? sectionHref(activeId, "topics") : "/"} className="group mt-1 inline-flex items-center gap-2 text-[0.8667rem] text-ink-2 hover:text-ink">
                 <span className="grid h-4 w-6 place-items-center rounded bg-line group-hover:bg-line-strong" aria-hidden>
                   <ArrowLeft className="size-3" />
                 </span>
-                Back to projects
+                {topic ? "Back to all topics" : "Back to projects"}
               </Link>
             )}
           </div>
@@ -189,7 +227,7 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
             </button>
             <DataPill />
             <span className="mx-2 hidden h-6 w-px bg-line-strong lg:block" aria-hidden />
-            <Notifications projects={projects} />
+            <Notifications projects={projects} monitor={monitor} />
             <Link href={activeId ? sectionHref(activeId, "settings") : "/profile"} className="icon-btn hidden sm:grid" aria-label={activeId ? "Project settings" : "Account settings"} title={activeId ? "Project settings" : "Account settings"}>
               <Settings className="size-5" />
             </Link>
@@ -210,11 +248,11 @@ function RailItem({ href, icon: Icon, label, active, badge, onNavigate }: { href
       href={href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      className={`relative flex h-11 items-center gap-3 rounded-[10px] px-3 font-medium transition-colors lg:h-[2.2rem] lg:text-[0.92rem] wide:h-[2.5rem] ${active ? "bg-rail-2 text-white" : "text-rail-dim hover:bg-rail-2/60 hover:text-rail-ink"}`}
+      className={`relative flex h-11 items-center gap-2.5 rounded-[10px] px-3 font-medium transition-colors lg:h-[2.2rem] lg:text-[0.92rem] wide:h-[2.5rem] ${active ? "bg-rail-2 text-white" : "text-rail-dim hover:bg-rail-2/60 hover:text-rail-ink"}`}
     >
       {active && <span className="absolute inset-y-2 -left-3 w-[3px] rounded-r-full bg-lime" aria-hidden />}
       <Icon className={`size-[1.15rem] flex-none ${active ? "text-lime" : ""}`} strokeWidth={1.9} aria-hidden />
-      <span>{label}</span>
+      <span className="truncate">{label}</span>
       {badge ? (
         <span className="count ml-auto">
           {badge}
@@ -294,7 +332,9 @@ function DataPill() {
   );
 }
 
-function Notifications({ projects }: { projects: Project[] }) {
+function Notifications({ projects, monitor }: { projects: Project[]; monitor: MonitorState | undefined }) {
+  const alerts = monitor?.latest.filter((a) => a.unopened) ?? [];
+  const count = projects.filter((p) => p.unopened).length + (monitor?.badges.alerts ?? 0);
   const fresh = projects.filter((p) => p.unopened);
   const busy = projects.filter((p) => p.status === "running");
   const failed = projects.filter((p) => p.status === "error" && !p.unopened);
@@ -305,20 +345,45 @@ function Notifications({ projects }: { projects: Project[] }) {
   ];
   return (
     <Popover
-      label={fresh.length ? `Notifications, ${fresh.length} not opened yet` : "Notifications"}
+      label={count ? `Notifications, ${count} not opened yet` : "Notifications"}
       className="icon-btn relative"
       trigger={
         <>
           <Bell className="size-5" />
-          {fresh.length > 0 && <span className="count absolute right-0.5 top-0.5 ring-2 ring-ground">{fresh.length}</span>}
+          {count > 0 && <span className="count absolute right-0.5 top-0.5 ring-2 ring-ground">{count}</span>}
         </>
       }
     >
       {(close) => (
         <>
           <h2 className="panel-title px-4 pb-2 pt-4">Notifications</h2>
+          {alerts.length > 0 && (
+            <ul className="max-h-[300px] overflow-y-auto px-2">
+              {alerts.map((a) => (
+                <li key={a.id}>
+                  <Link
+                    href={a.link}
+                    onClick={() => {
+                      close();
+                      post("/monitor/alerts/opened", { ids: [a.id] }).then(() => invalidate("/monitor"), () => {});
+                    }}
+                    className="flex items-start gap-3 rounded-[11px] p-2 hover:bg-sunken"
+                  >
+                    <ProjectTile name={a.projectName} />
+                    <span className="min-w-0 flex-1">
+                      <span className="line-clamp-2 font-semibold leading-tight">{a.title}</span>
+                      <span className="mt-0.5 block truncate text-[0.8667rem] text-ink-2">
+                        {a.projectName}, {fmt.ago(a.at)}
+                      </span>
+                    </span>
+                    <span className="mt-1.5 size-2.5 flex-none rounded-full bg-brand" aria-hidden />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           {rows.length === 0 ? (
-            <p className="px-4 pb-5 text-ink-2">Nothing new. Finished analyses show up here.</p>
+            alerts.length === 0 && <p className="px-4 pb-5 text-ink-2">Nothing new. Alerts and finished analyses show up here.</p>
           ) : (
             <ul className="max-h-[360px] overflow-y-auto p-2 pt-0">
               {rows.map(({ p, text }) => (
@@ -338,6 +403,9 @@ function Notifications({ projects }: { projects: Project[] }) {
               ))}
             </ul>
           )}
+          <Link href={monitorHref("alerts")} onClick={close} className="block border-t border-line px-4 py-3 text-[0.9rem] font-semibold text-brand-deep hover:bg-sunken">
+            See all alerts
+          </Link>
         </>
       )}
     </Popover>

@@ -3,154 +3,122 @@
 import { Archive, RotateCcw, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { api, can, fmt, invalidate, post, useApi, type Health, type Project, type Settings } from "@/lib/api";
+import { api, can, invalidate, post, useApi, type Health, type Project } from "@/lib/api";
+import { AmountPart, BusinessPart, Card, EstimateBox, FilterPart, PlacePart, toSettings, toSetup, useEstimate, type Setup } from "./research-form";
+import { BigJob, UsageCard, type Runner } from "./run-panel";
 import { useMe } from "./shell";
 import type { Flash } from "./topics-view";
 import { Notice } from "./ui";
 
-export function SettingsView({ project, onAnalyse, running }: { project: Project; onAnalyse: (recrawl: boolean) => Promise<void>; running: boolean }) {
+export function SettingsView({ project, run, running }: { project: Project; run: Runner; running: boolean }) {
   const me = useMe();
   const edit = can(me, "editor");
+  const existing = project.mode === "existing";
   const { data: health } = useApi<Health>("/health");
-  const s = project.settings;
-  const [form, setForm] = useState({
-    name: project.name,
-    description: project.description,
-    centralEntity: s.centralEntity ?? "",
-    sourceContext: s.sourceContext ?? "",
-    subtopics: (s.subtopics ?? []).join(", "),
-    market: s.market,
-    budget: s.budget,
-    maxPages: s.maxPages,
-    autocomplete: s.autocomplete,
-  });
+  const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description);
+  const [f, setF] = useState(() => toSetup(project.settings, project.mode));
   const [flash, setFlash] = useState<Flash>(null);
   const [busy, setBusy] = useState(false);
-  const existing = project.mode === "existing";
-  const field = <K extends keyof typeof form>(key: K) => ({ id: `s-${key}`, value: form[key] as string | number, onChange: (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value }) });
-  const price = (b: Settings["budget"]) => {
-    const row = health?.budgets.find((x) => x.key === b);
-    return b === "free" ? "$0" : row ? `about ${fmt.money(existing ? row.existing : row.fresh)}` : "";
-  };
+  const set = (patch: Partial<Setup>) => setF((s) => ({ ...s, ...patch }));
+  const est = useEstimate({ projectId: project.id, settings: toSettings(f) });
 
-  async function save(run: boolean) {
+  async function save(then?: "free" | "full") {
     setBusy(true);
+    setFlash(null);
     try {
-      const { name, description, subtopics, maxPages, ...rest } = form;
-      await api(`/projects/${project.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name, description, settings: { ...rest, maxPages: Number(maxPages), subtopics: subtopics.split(/[\n,]/).map((x) => x.trim()).filter(Boolean) } }),
-      });
-      setFlash({ text: "Settings saved. They apply from the next analysis.", ok: true });
-      if (run) await onAnalyse(Number(maxPages) > s.maxPages || !project.hasCrawl);
+      await api(`/projects/${project.id}`, { method: "PATCH", body: JSON.stringify({ name, description, settings: toSettings(f) }) });
+      if (then) await run.start(then === "free" ? { recrawl: existing && !project.hasCrawl, reuse: true } : { recrawl: true, reuse: false });
+      else setFlash({ text: "Settings saved. They are used the next time the map is updated.", ok: true });
       invalidate("/projects");
     } catch (e) {
       setFlash({ text: (e as Error).message, ok: false });
     }
     setBusy(false);
   }
-
+  const parts = { f, set, health, existing };
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem] *:min-w-0">
-      {flash && (
-        <div className="xl:col-span-2">
-          <Notice tone={flash.ok ? "ok" : "error"}>{flash.text}</Notice>
-        </div>
-      )}
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_21rem] *:min-w-0">
       <form
-        className="panel p-5"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          void save(false);
+          void save();
         }}
+        noValidate
       >
-        <fieldset disabled={!edit || running} className="grid gap-5 lg:grid-cols-2 *:min-w-0">
-          <div>
-            <label className="label" htmlFor="s-name">
-              Project name
-            </label>
-            <input className="field" required {...field("name")} />
-          </div>
-          <div>
-            <label className="label" htmlFor="s-centralEntity">
-              What the site is about
-            </label>
-            <input className="field" placeholder={existing ? "Leave empty to detect it from the pages" : project.seed} {...field("centralEntity")} />
-            <p className="hint">The central entity. One thing every page relates to, in one to three words.</p>
-          </div>
-          <div>
-            <label className="label" htmlFor="s-description">
-              How the site makes money
-            </label>
-            <textarea className="field" rows={2} {...field("description")} />
-          </div>
-          <div>
-            <label className="label" htmlFor="s-sourceContext">
-              Source context
-            </label>
-            <textarea className="field" rows={2} placeholder="Leave empty to have it written for you" {...field("sourceContext")} />
-            <p className="hint">Why this site, and not another, should be the one answering. Decides which pillars are core.</p>
-          </div>
-          <div className="lg:col-span-2">
-            <label className="label" htmlFor="s-subtopics">
-              Subtopics to include
-            </label>
-            <input className="field" placeholder="comma separated, up to 12" {...field("subtopics")} />
-          </div>
-          <div className="grid gap-5 sm:grid-cols-3 lg:col-span-2">
-            <div>
-              <label className="label" htmlFor="s-market">
-                Search market
-              </label>
-              <select className="field" {...field("market")}>
-                {(health?.markets ?? [{ key: s.market, label: s.market }]).map((m) => (
-                  <option key={m.key} value={m.key}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label" htmlFor="s-budget">
-                Keyword data
-              </label>
-              <select className="field" {...field("budget")}>
-                {(["free", "lean", "standard", "deep"] as const).map((b) => (
-                  <option key={b} value={b} disabled={b !== "free" && health !== undefined && !health.dataforseo.configured}>
-                    {b[0].toUpperCase() + b.slice(1)}, {price(b)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {existing && (
+        <fieldset disabled={!edit || running} className="min-w-0 space-y-4">
+          <Card title="The project">
+            <div className="grid gap-x-5 gap-y-4 md:grid-cols-2">
               <div>
-                <label className="label" htmlFor="s-maxPages">
-                  Crawl up to
+                <label className="label" htmlFor="s-name">
+                  Project name
                 </label>
-                <input type="number" min={10} max={5000} className="field" {...field("maxPages")} />
+                <input id="s-name" className="field" required value={name} onChange={(e) => setName(e.target.value)} />
               </div>
-            )}
-          </div>
-          <label className="flex cursor-pointer items-center gap-2.5 lg:col-span-2">
-            <input type="checkbox" className="check" checked={form.autocomplete} onChange={(e) => setForm({ ...form, autocomplete: e.target.checked })} />
-            Use free autocomplete suggestions
-          </label>
-          {edit ? (
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => save(true)}>
-                Save and re-analyse
-              </button>
-              <button className="btn" disabled={busy}>
-                Save only
-              </button>
+              <div>
+                <label className="label" htmlFor="s-central">
+                  What the site is about
+                </label>
+                <input id="s-central" className="field" placeholder={existing ? "Leave empty to detect it from the pages" : project.seed} value={f.centralEntity} onChange={(e) => set({ centralEntity: e.target.value })} />
+                <p className="hint">One thing every page relates to, in one to three words.</p>
+              </div>
+              <div>
+                <label className="label" htmlFor="s-money">
+                  How the site makes money
+                </label>
+                <textarea id="s-money" className="field" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+              </div>
+              <div>
+                <label className="label" htmlFor="s-source">
+                  Why people should choose this site
+                </label>
+                <textarea id="s-source" className="field" rows={2} placeholder="Leave empty to have it written for you" value={f.sourceContext} onChange={(e) => set({ sourceContext: e.target.value })} />
+                <p className="hint">Decides which pillars are core and which are supporting.</p>
+              </div>
             </div>
-          ) : (
-            <p className="text-ink-2">Your role can read these settings but not change them.</p>
-          )}
-          {running && <p className="text-ink-2">Settings are locked while the analysis runs.</p>}
+          </Card>
+          <BusinessPart {...parts} />
+          <PlacePart {...parts} />
+          <AmountPart {...parts} estimate={est.data} />
+          <FilterPart {...parts} />
         </fieldset>
       </form>
-      {can(me, "admin") && <Lifecycle project={project} />}
+      <div className="space-y-4 xl:sticky xl:top-6">
+        <section className="panel overflow-hidden" aria-label="Save">
+          <div className="panel-head">
+            <h2 className="panel-title">New research with these settings</h2>
+          </div>
+          <div className="space-y-3 p-[1.15rem]">
+            <EstimateBox e={est.data} loading={est.loading} error={est.error} />
+            {flash && <Notice tone={flash.ok ? "ok" : "error"}>{flash.text}</Notice>}
+            {run.ask && <BigJob estimate={run.ask.estimate} busy={run.busy} onYes={run.confirm} onNo={run.cancelAsk} />}
+            {running ? (
+              <p className="text-ink-2">Settings are locked while the analysis runs.</p>
+            ) : edit ? (
+              <div className="space-y-2">
+                <button type="button" className="btn btn-primary w-full" disabled={busy} onClick={() => save()}>
+                  Save
+                </button>
+                {project.hasResearch && (
+                  <button type="button" className="btn w-full" disabled={busy} onClick={() => save("free")}>
+                    Save and update the map, free
+                  </button>
+                )}
+                <button type="button" className="btn w-full" disabled={busy || est.data?.enough === false} onClick={() => save("full")}>
+                  Save and research again
+                </button>
+                <p className="hint">The free update uses the keywords you already have. Services, places and filters work right away. A bigger size needs new research.</p>
+              </div>
+            ) : (
+              <p className="text-ink-2">Your role can read these settings but not change them.</p>
+            )}
+          </div>
+        </section>
+        {can(me, "admin") && <Lifecycle project={project} />}
+      </div>
+      <div className="xl:col-span-2">
+        <UsageCard project={project} />
+      </div>
     </div>
   );
 }

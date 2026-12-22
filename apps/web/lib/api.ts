@@ -6,10 +6,20 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 export const API = "/api";
 
 export type Intent = "informational" | "commercial" | "transactional" | "navigational";
-export type ItemState = "open" | "done" | "dismissed" | "deleted";
-export type ItemKind = "topic" | "link" | "merge" | "fix";
+/** `starred` is only used for competitors that matter most. */
+export type ItemState = "open" | "done" | "dismissed" | "deleted" | "starred";
+export type ItemKind = "topic" | "link" | "merge" | "fix" | "keyword" | "rival";
 export type Status = "covered" | "weak" | "gap";
 
+/** A country, state or town. `code` is 0 when the place is only known by name. */
+export interface Place {
+  code: number;
+  name: string;
+  region: string;
+  country: string;
+  type: "country" | "region" | "city";
+}
+export type GeoMode = "location" | "locations" | "region" | "country" | "international";
 export interface Settings {
   maxPages: number;
   market: string;
@@ -18,6 +28,26 @@ export interface Settings {
   centralEntity?: string;
   sourceContext?: string;
   subtopics?: string[];
+  industry?: string;
+  services?: string[];
+  notServices?: string[];
+  geoMode?: GeoMode;
+  areas?: Place[];
+  countries?: string[];
+  localVolumes?: boolean;
+  keywordLimit?: number;
+  competitorLimit?: number;
+  rivalGaps?: number;
+  serpChecks?: number;
+  minVolume?: number;
+  minKd?: number;
+  maxKd?: number;
+  intents?: Intent[];
+  questions?: boolean;
+  longTail?: boolean;
+  branded?: boolean;
+  include?: string[];
+  exclude?: string[];
 }
 
 export interface Progress {
@@ -27,7 +57,11 @@ export interface Progress {
   detail?: string;
   done?: boolean;
   error?: string;
+  parts?: Parts;
 }
+export type PartState = "running" | "done" | "failed" | "skipped";
+/** How each part of a run went. */
+export type Parts = Record<string, PartState>;
 
 export interface Counts {
   pages: number;
@@ -66,6 +100,10 @@ export interface Project {
   progress: Progress | null;
   estimatedCost: number;
   hasCrawl: boolean;
+  /** Keywords are saved, so the map can be made again for free. */
+  hasResearch: boolean;
+  /** False for maps from before the quality checks. */
+  checkedMap: boolean;
 }
 
 export interface Summary {
@@ -91,10 +129,62 @@ export interface Summary {
 export interface MapKeyword {
   kw: string;
   volume: number | null;
+  local?: number | null;
   kd: number | null;
   intent: Intent;
   rankUrl?: string;
   rankPos?: number;
+}
+
+export type Confidence = "high" | "medium" | "low" | "none";
+export type GapKind = "gap" | "improve" | "covered" | "linking" | "targeting" | "consolidate" | "unsure";
+export type Action = "new-page" | "improve-page" | "add-section" | "add-faq" | "title-meta" | "wording" | "links" | "merge" | "none";
+export type Needs = "write" | "improve" | "check" | "none";
+export type DecisionKind = "approve" | "edit" | "reject" | "merge" | "reassign" | "covered" | "research";
+export type Basis = "crawl" | "provider" | "google" | "meaning" | "you";
+export interface Evidence {
+  label: string;
+  seen: string;
+  basis: Basis;
+  url?: string;
+}
+export interface Advice {
+  gap: GapKind;
+  action: Action;
+  target: string | null;
+  targetTitle: string | null;
+  reason: string;
+  confidence: Confidence;
+  evidence: Evidence[];
+  missing: string[];
+  review: string | null;
+  faq?: { question: string; outline: string[] };
+  asked?: { q: string; ok: boolean | null; note: string }[];
+}
+export interface SerpCheck {
+  at: number;
+  place: string;
+  keyword: string;
+  shared: number | null;
+  against: string | null;
+  own: { position: number; url: string } | null;
+  top: { position: number; domain: string; url: string; title: string }[];
+}
+export interface TopicDecision {
+  action: DecisionKind;
+  note: string;
+  user: string;
+  at: number;
+}
+/** Names of the places searches were counted in. Numbers from different places are never added up. */
+export interface Places {
+  wide: string | null;
+  local: string | null;
+}
+export interface Labels {
+  action: Record<Action, string>;
+  gap: Record<GapKind, string>;
+  confidence: Record<Confidence, string>;
 }
 
 export interface MapNode {
@@ -124,6 +214,16 @@ export interface MapNode {
   /** How many notes people left on it. */
   notes?: number;
   pillarTitle?: string;
+  needs: Needs;
+  decision?: TopicDecision;
+  // from the quality checks, so maps made before them do not have these
+  local?: number | null;
+  kind?: "core" | "supporting" | "informational" | "commercial" | "local";
+  place?: string | null;
+  worth?: { brand: number; business: number; volume: number | null; reach: number; weak: number };
+  band?: number;
+  advice?: Advice;
+  serp?: SerpCheck;
 }
 
 export interface NodeBrief {
@@ -147,6 +247,10 @@ export interface TopicDetail {
   page: (PageSummary & { metaDescription: string; h1: string; h2: string[]; canonical: string | null; noindex: boolean }) | null;
   merges: { id: string; action: MergeSuggestion["action"]; keepTitle: string; count: number; keep: boolean }[];
   noteCount: number;
+  places: Places;
+  checks: { id: string; title: string; state: "warn" | "fail"; fix: string; note: string | null }[];
+  hasSite: boolean;
+  labels: Labels;
 }
 
 export type Level = "high" | "medium" | "low";
@@ -336,13 +440,25 @@ export interface Paged<T> {
   tabs: Record<string, number>;
 }
 
+export interface QueueTopic {
+  id: string;
+  code: string;
+  title: string;
+  volume: number | null;
+  local?: number | null;
+  priority: number;
+  action: Action | null;
+  review: string | null;
+}
 export interface Queues {
-  write: { open: number; next: { id: string; code: string; title: string; volume: number | null; priority: number }[] };
-  improve: { open: number; next: { id: string; code: string; title: string; volume: number | null; priority: number }[] };
+  write: { open: number; next: QueueTopic[] };
+  check: { open: number; next: QueueTopic[] };
+  improve: { open: number; next: QueueTopic[] };
   links: { open: number; next: { id: string; fromCode: string | null; toCode: string | null; fromTitle: string; toTitle: string; anchor: string }[] };
   merges: { open: number; next: { id: string; action: MergeSuggestion["action"]; keepTitle: string; count: number }[] };
   fixes: { open: number; score: number | null; next: { id: string; title: string; pageTitle: string; url: string; nodeId: string | null; nodeCode: string | null; level: Level }[] };
   notes: { total: number; next: Omit<Note, "nodeCode">[] };
+  places: Places;
 }
 
 export interface Stats {
@@ -357,7 +473,205 @@ export interface Stats {
 
 export interface TopicList extends Paged<MapNode> {
   totals: { gap: number; weak: number; covered: number };
+  needs: Record<Needs, number>;
+  places: Places;
   pillars: { id: string; title: string; code: string; zone: number }[];
+}
+
+// ── Research: keywords, competitors, plan and audit ──────────────────────────
+export interface KeywordRow {
+  id: string;
+  kw: string;
+  volume: number | null;
+  local: number | null;
+  at: Record<number, number | null> | null;
+  kd: number | null;
+  cpc: number | null;
+  intent: Intent;
+  fit: "high" | "relevant" | "potential" | "irrelevant" | null;
+  note: string;
+  topic: { id: string; code: string; title: string; page: string | null; action: Action | null; reason: string; confidence: Confidence | null; targeted: "yes" | "partly" | "no" } | null;
+  rankPos: number | null;
+  rankUrl: string | null;
+  features: string[];
+  rival: { domain: string; position: number; url: string } | null;
+  updated: string | null;
+  why: string | null;
+  tab: "map" | "review" | "excluded";
+  waiting: boolean;
+  state: ItemState;
+}
+export interface VolumePlace {
+  code: number;
+  name: string;
+  type: Place["type"];
+  provider: string;
+  method: string;
+  lang: string;
+  at: number;
+}
+export interface KeywordList extends Paged<KeywordRow> {
+  waiting: number;
+  whys: { key: string; label: string; count: number }[];
+  bands: { key: string; count: number }[];
+  intents: Partial<Record<Intent, number>>;
+  kinds: Record<string, number>;
+  places: Places;
+  volumes: VolumePlace[];
+  difficulty: { provider: string; scale: string; at: number } | null;
+  researched: { at: number; reused: boolean; asked: number; found: number } | null;
+  checked: boolean;
+}
+export type RivalKind = "direct" | "search" | "content" | "directory" | "info" | "irrelevant";
+export interface RivalItem {
+  id: string;
+  domain: string;
+  kind: RivalKind;
+  label: string;
+  why: string;
+  keywords: number;
+  position: number | null;
+  traffic: number;
+  seen: { title: string; pages: number | null; services: string[] } | null;
+  from: "search" | "you";
+  found: number;
+  gap: number;
+  state: ItemState;
+}
+export interface RivalList extends Paged<RivalItem> {
+  limit: number | null;
+  levels: Record<string, number>;
+  max: number;
+  own: string;
+}
+export type PlanSection = "opportunities" | "improvements" | "technical" | "links" | "merges" | "review" | "excluded";
+export interface PlanItem {
+  id: string;
+  kind: "topic" | "fix" | "link" | "merge" | "keyword";
+  title: string;
+  code: string | null;
+  nodeId: string | null;
+  action: string;
+  page: string | null;
+  pageTitle: string | null;
+  reason: string;
+  confidence: Confidence | null;
+  keyword: string | null;
+  volume: number | null;
+  local: number | null;
+  kd: number | null;
+  intent: Intent | null;
+  priority: number;
+  evidence: Evidence[];
+  review: string | null;
+  decision: TopicDecision | null;
+  extra: string[];
+}
+export interface Quality {
+  original: number;
+  validated: number;
+  excluded: Record<string, number>;
+  unmeasured: number;
+  volumes: VolumePlace[];
+  difficulty: { provider: string; scale: string; at: number } | null;
+  research: { at: number; reused: boolean; asked: number; found: number };
+  checks: { id: string; label: string; ok: boolean; count: number; note: string }[];
+}
+export interface PlanList extends Paged<PlanItem> {
+  section: PlanSection;
+  sections: { id: PlanSection; label: string; about: string; count: number }[];
+  totals: Record<"original" | "validated" | "review" | "excluded" | "waiting" | "gaps" | "newPages" | "improvements" | "faqs" | "sections" | "titles" | "covered" | "topicsToReview", number>;
+  reasons: { key: string; label: string; count: number }[];
+  places: Places;
+  quality: Quality | null;
+  merged: { id: string; title: string; into: string; intoTitle: string; user: string; at: number }[];
+  labels: Labels & { excluded: Record<string, string> };
+}
+export type AuditState = "pass" | "warn" | "fail" | "skip";
+export interface AuditCheck {
+  id: string;
+  group: string;
+  title: string;
+  rule: string;
+  source: "Ahrefs" | "SensAI" | "Both";
+  ours?: boolean;
+  state: AuditState;
+  seen: string;
+  fix: string;
+  items: { nodeId?: string; code?: string; title: string; url?: string | null; note?: string }[];
+  total: number;
+  view: string | null;
+  weight: number;
+}
+export interface MapAudit {
+  score: number | null;
+  counts: Record<AuditState, number>;
+  groups: { id: string; label: string; about: string; score: number | null; pass: number; total: number }[];
+  checks: AuditCheck[];
+}
+export interface Estimate {
+  lines: { key: string; label: string; requests: number; rows: number; cost: number }[];
+  total: number;
+  requests: number;
+  balance: number | null;
+  enough: boolean;
+  big: string[];
+  fits: { keywords: number; total: number } | null;
+  month: number;
+  asked: { keywords: number; competitors: number; gaps: number; serp: number; pages: number; places: number };
+  configured: boolean;
+  /** The same order at every size, so each choice can carry its own price. */
+  levels: Record<string, number>;
+}
+export interface Detected {
+  market: string;
+  sure: boolean;
+  pages: number;
+  centralEntity: string;
+  sourceContext: string;
+  kind: string;
+  services: string[];
+  areas: Place[];
+}
+export interface AnalysisRun {
+  id: string;
+  startedAt: number;
+  finishedAt: number | null;
+  status: string;
+  user: string;
+  cost: number;
+  asked: Record<string, number | string | boolean>;
+  got: Record<string, number> | null;
+  parts: Parts | null;
+  error: string | null;
+}
+export interface Usage extends Paged<AnalysisRun> {
+  month: number;
+  project: number;
+  balance: number | null;
+  next: number;
+}
+export type Week = { from: number } & Record<"topic" | "link" | "fix" | "merge", number>;
+export interface Standing {
+  covered: number;
+  weak: number;
+  gap: number;
+  coverage: number;
+  write: number;
+  improve: number;
+  check: number;
+  links: number;
+  merges: number;
+  fixes: number;
+  score: number | null;
+  next: { id: string; code: string; title: string; needs: Needs } | null;
+}
+export interface Dashboard {
+  weeks: Week[];
+  done: { now: number; before: number };
+  projects: { id: string; name: string; mode: Project["mode"]; status: Project["status"]; analyzedAt: number | null; now: Standing | null }[];
+  people: { id: string; name: string; photo: string | null; role: Role; seen: number | null; changes: number }[];
+  google: { id: string; name: string; total: number; dots: { date: string; value: number | null }[] }[];
 }
 
 export type Role = "owner" | "admin" | "editor" | "viewer";
@@ -393,14 +707,19 @@ export interface Health {
   embedder: { engine: string; error: string | null };
   tools: Record<"keywords" | "overview" | "competitors" | "audit" | "auditNew" | "backlinks", number>;
   markets: { key: string; label: string }[];
+  levels: { keywords: Record<string, number>; competitors: Record<string, number>; pages: number[] };
+  max: { keywords: number; competitors: number; pages: number; gaps: number; serp: number; areas: number; countries: number };
   budgets: { key: Settings["budget"]; existing: number; fresh: number; limits: { suggestions: number; related: number; ranked: number; overview: number } }[];
 }
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status = 0) {
+  /** The whole answer, for errors that come with a price or a question. */
+  body: Record<string, unknown>;
+  constructor(message: string, status = 0, body: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -413,7 +732,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const body = (await res.json().catch(() => ({}))) as { error?: string };
   if (res.status === 401 && !path.startsWith("/auth/")) invalidate("/auth/state"); // the session ended: the shell sends them to sign in
-  if (!res.ok) throw new ApiError(body.error ?? (res.status >= 500 ? "The MapRank server is not responding. Check that “npm run dev” is still running." : `Request failed (${res.status}).`), res.status);
+  if (!res.ok) throw new ApiError(body.error ?? (res.status >= 500 ? "The MapRank server is not responding. Check that “npm run dev” is still running." : `Request failed (${res.status}).`), res.status, body);
   return body as T;
 }
 
@@ -503,6 +822,9 @@ export function useApi<T>(path: string | null) {
   return { data, error: entry.error, loading: entry.loading, reload };
 }
 
+/** The full page of one topic. Real links, so it opens in a new tab like any other page. */
+export const topicHref = (projectId: string, nodeId: string, tab?: string) => `/topic?id=${projectId}&node=${nodeId}${tab ? `&tab=${tab}` : ""}`;
+
 /** Twelve pillar colours. Each holds white text at 4.5:1 or better. */
 const ZONES = [
   "oklch(0.5 0.16 255)",
@@ -568,6 +890,13 @@ export const fmt = {
   secs: (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`),
 };
 
+export const NO_VOLUME = "Volume unavailable";
+/** The number of searches people should look at first: the local one where a town was measured. The two are never mixed. */
+export const searches = (x: { volume: number | null; local?: number | null }) => (x.local === undefined ? x.volume : x.local);
+
+export const NEEDS_LABEL: Record<Needs, string> = { write: "Write a page", improve: "Improve a page", check: "Needs your decision", none: "Nothing to do" };
+export const CONFIDENCE: Record<Confidence, string> = { high: "High", medium: "Medium", low: "Low", none: "Not enough evidence" };
+export const BASIS_LABEL: Record<Basis, string> = { crawl: "Read on your site", provider: "Data provider", google: "Live Google results", meaning: "Compared by meaning, an estimate", you: "Decided by a person" };
 export const STATUS_LABEL: Record<Status, string> = { covered: "Covered", weak: "Weak", gap: "Gap" };
 export const LEVEL_LABEL: Record<Level, string> = { high: "Important", medium: "Worth doing", low: "Small win" };
 export const LINK_TYPE_LABEL: Record<LinkSuggestion["type"], string> = {

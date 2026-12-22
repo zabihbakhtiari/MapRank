@@ -5,7 +5,7 @@ import { API, fmt, type KeywordRun, type Project } from "@/lib/api";
 import { KeywordTable, RunButton, ToolPage, usePrices, useTool } from "./tool-kit";
 import { Empty } from "./ui";
 
-export function KeywordsView({ project }: { project: Project }) {
+export function KeywordIdeas({ project }: { project: Project }) {
   const tool = useTool<KeywordRun>(project, "keywords");
   const { prices, ready } = usePrices();
   const [q, setQ] = useState("");
