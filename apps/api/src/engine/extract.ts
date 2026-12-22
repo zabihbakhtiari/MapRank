@@ -1,4 +1,4 @@
-import { load } from 'cheerio/slim';
+import { load, type CheerioAPI } from 'cheerio/slim';
 import type { PageLink, PageRecord } from '../types.ts';
 
 const SKIP_EXT = /\.(?:jpe?g|png|gif|webp|avif|svg|ico|bmp|pdf|zip|rar|gz|7z|mp[34]|mov|avi|webm|wav|css|js|mjs|json|xml|rss|atom|txt|woff2?|ttf|eot|docx?|xlsx?|pptx?|csv|exe|dmg|apk)$/i;
@@ -27,6 +27,20 @@ export function normalizeUrl(raw: string, base?: string): string | null {
 
 function clean(s: string | undefined | null): string {
   return (s ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The part of the page that holds its content. A lone <article> is often just a card for another post,
+ * so an element only counts when it carries a fair share of the words on the page.
+ */
+export function mainContent($: CheerioAPI) {
+  const body = $('body');
+  const enough = Math.max(200, clean(body.text()).length * 0.4);
+  for (const pick of ['main, [role="main"]', 'article']) {
+    const el = $(pick).first();
+    if (el.length && clean(el.text()).length >= enough) return el;
+  }
+  return body;
 }
 
 export function extractPage(html: string, url: string, depth: number, host: string): PageRecord {
@@ -65,8 +79,7 @@ export function extractPage(html: string, url: string, depth: number, host: stri
   $('script, style, noscript, svg, nav, header, footer, aside, form, iframe, template, [role="navigation"]').remove();
 
   const h1 = clean($('h1').first().text());
-  let main = $('main, article, [role="main"]').first();
-  if (!main.length || clean(main.text()).length < 200) main = $('body');
+  const main = mainContent($);
 
   const h2: string[] = [];
   main.find('h2, h3').each((_, el) => {

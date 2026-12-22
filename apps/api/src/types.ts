@@ -2,7 +2,7 @@ export type Mode = 'existing' | 'new';
 export type Intent = 'informational' | 'commercial' | 'transactional' | 'navigational';
 export type Budget = 'free' | 'lean' | 'standard' | 'deep';
 export type ItemState = 'open' | 'done' | 'dismissed' | 'deleted';
-export type ItemKind = 'topic' | 'link' | 'merge';
+export type ItemKind = 'topic' | 'link' | 'merge' | 'fix';
 
 export interface ProjectSettings {
   maxPages: number;

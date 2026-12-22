@@ -5,13 +5,19 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { API, can, fmt, invalidate, post, useApi, type Progress, type Project, type Summary } from "@/lib/api";
 import { PlanArt } from "./art";
+import { AiOverviewView } from "./tool-ai";
+import { BacklinksView } from "./tool-backlinks";
+import { CompetitorsView } from "./tool-competitors";
+import { KeywordsView } from "./tool-keywords";
+import { ImproveView } from "./improve";
 import { LinksView } from "./links-view";
 import { MapView } from "./map-view";
 import { MergesView } from "./merges-view";
+import { NotesView } from "./notes";
 import { Overview } from "./overview";
 import { PagesView } from "./pages-view";
 import { SettingsView } from "./settings-view";
-import { SECTIONS, sectionHref } from "./sections";
+import { SECTIONS, sectionHref, sectionsFor } from "./sections";
 import { useMe } from "./shell";
 import { TopicDrawer } from "./topic-drawer";
 import { TopicsView } from "./topics-view";
@@ -78,7 +84,7 @@ export function Workspace() {
       setMessage((e as Error).message);
     }
   }
-  const exportKind = { topics: "topics", map: "topics", overview: "topics", links: "links", merges: "merges", pages: "pages" }[view];
+  const exportKind = { topics: "topics", map: "topics", overview: "topics", links: "links", merges: "merges", pages: "pages", improve: "improve" }[view];
 
   return (
     <div className="flex flex-1 flex-col">
@@ -101,7 +107,7 @@ export function Workspace() {
           <div className="flex flex-wrap gap-2">
             {summary && exportKind && (
               <a className="btn" href={`${API}/projects/${id}/export/${exportKind}`} download>
-                <Download /> Export {exportKind === "merges" ? "combine list" : exportKind}
+                <Download /> Export {exportKind === "merges" ? "combine list" : exportKind === "improve" ? "improvements" : exportKind}
               </a>
             )}
             {edit && !running && (
@@ -138,7 +144,7 @@ export function Workspace() {
         )}
         {/* the rail carries these on a wide screen */}
         <nav aria-label="Project sections" className="-mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] lg:hidden">
-          {SECTIONS.filter((v) => !v.existing || project.mode === "existing").map((v) => (
+          {sectionsFor(project.mode).map((v) => (
             <Link key={v.key} href={sectionHref(id, v.key)} aria-current={v.key === view ? "page" : undefined} className={`flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[0.9rem] font-semibold ${v.key === view ? "bg-rail text-white" : "bg-surface text-ink-2"}`}>
               {v.label}
             </Link>
@@ -146,7 +152,7 @@ export function Workspace() {
         </nav>
       </div>
 
-      <div className="page flex flex-1 flex-col">
+      <div className={`page flex flex-1 flex-col ${view === "map" ? "!px-2 !pb-2 lg:!px-3 lg:!pb-3" : ""}`}>
         {message && (
           <div className="mb-4">
             <Notice tone="error" onClose={() => setMessage(null)}>
@@ -177,11 +183,23 @@ export function Workspace() {
           <MergesView project={project} summary={summary} />
         ) : view === "pages" ? (
           <PagesView project={project} />
+        ) : view === "improve" ? (
+          <ImproveView project={project} />
+        ) : view === "notes" ? (
+          <NotesView project={project} />
+        ) : view === "keywords" ? (
+          <KeywordsView project={project} />
+        ) : view === "ai" ? (
+          <AiOverviewView project={project} />
+        ) : view === "competitors" ? (
+          <CompetitorsView project={project} />
+        ) : view === "backlinks" ? (
+          <BacklinksView project={project} />
         ) : (
           <Overview project={project} summary={summary} />
         )}
       </div>
-      {get("node") && summary && !running && <TopicDrawer project={project} nodeId={get("node")} onClose={() => set({ node: null })} onOpen={(node) => set({ node })} />}
+      {get("node") && summary && !running && <TopicDrawer project={project} nodeId={get("node")} onClose={() => set({ node: null, panel: null })} onOpen={(node) => set({ node })} />}
     </div>
   );
 }
@@ -230,7 +248,7 @@ function ProgressPanel({ project, canCancel }: { project: Project; canCancel: bo
   const steps = STEPS.filter((s) => !s.existing || project.mode === "existing");
   const at = steps.findIndex((s) => s.key === p.step);
   return (
-    <section className="panel grid w-full max-w-[980px] overflow-hidden md:grid-cols-[300px_minmax(0,1fr)]" aria-label="Analysis progress">
+    <section className="panel grid w-full max-w-[70rem] overflow-hidden md:grid-cols-[300px_minmax(0,1fr)]" aria-label="Analysis progress">
       <div className="h-40 md:h-full">
         <PlanArt name="standard" />
       </div>

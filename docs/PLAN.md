@@ -53,6 +53,18 @@ No one can list every SEO product. This is the working field, grouped by job, wi
 | Standard | about $0.29 | about $0.18 | More keywords, volume for autocomplete finds |
 | Deep | about $0.56 | about $0.31 | The widest set, for large sites |
 
+The tools are priced per search. Every result is kept, and opening it again is free.
+
+| Tool | Free | Paid |
+|---|---|---|
+| Keywords | Autocomplete ideas, matched to the map | about $0.036: volume, difficulty, cost per click for 200 keywords |
+| AI Overview | | about $0.007: the answer, its sources, the top 10 |
+| Competitors | | about $0.017: who ranks for the main keyword of each topic |
+| Competitor audit | Their home page and sitemap against the map | about $0.06: rankings, traffic, keywords you lack |
+| Backlinks | Check that known links are still there | about $0.083: 100 linking sites and up to 200 links |
+
+Google hides the source addresses of an AI Overview at first. They are looked up in the background, which takes one to two minutes.
+
 The app shows the price before each run and the credit left at the top of every screen.
 
 ## 3. How the analysis works
@@ -86,9 +98,12 @@ The browser talks only to the web app, which passes `/api` to the server. Both l
 
 - **Projects:** every site, with unopened results marked.
 - **Overview:** what the site is about, the three work lists, coverage per pillar.
-- **Map:** pillars and topics as a diagram. Bigger means more important; solid, half and ring mean covered, weak and gap.
+- **Map:** pillars and topics in 3D, with a flat version for printing or older computers. Bigger means more important; solid, half and ring mean covered, weak and gap. Choosing a topic flies to it and opens its page details, its improvements and its notes. Arrow keys go to the next topic.
+- **Improve:** on-page problems found in the crawl, with a score. Opening a topic checks its live page. A gap gets a writing plan instead.
+- **Notes:** on a topic or on the whole map.
 - **Topics, Internal links, Combine pages:** working lists with search, filters, bulk actions and CSV export. Finished items keep their status when you re-analyse, as long as the topic, link or page group comes out the same.
 - **Pages:** the crawled inventory with its problems.
+- **Keywords, AI Overview, Competitors, Backlinks:** single searches with saved results, joined to the map as it is today.
 - **People, Activity, Profile:** accounts, roles, change log and sign-in log.
 
 Each topic has a short code such as B4 that means the same thing on the map, in lists and in link suggestions.
@@ -106,7 +121,7 @@ Each topic has a short code such as B4 that means the same thing on the map, in 
 2. **Grouping by shared search results** for the closest calls. Settles whether two topics need one page or two. "Sourdough Benefits" and "Sourdough Bread Benefits" currently appear as separate topics; this is what would join them.
 3. **Test on a 5,000-page site** and tune it.
 4. **JavaScript sites.** The crawler reads HTML only today and warns when a page looks empty.
-5. **Content briefs** per topic. Needs a paid language-model key.
+5. **Fuller content briefs.** Gaps have an outline today; a written brief needs a paid language-model key.
 6. **Hosting**, if people outside this computer need access: HTTPS, a real email provider, backups.
 
 ## Sources

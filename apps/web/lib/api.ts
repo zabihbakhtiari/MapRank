@@ -7,7 +7,7 @@ export const API = "/api";
 
 export type Intent = "informational" | "commercial" | "transactional" | "navigational";
 export type ItemState = "open" | "done" | "dismissed" | "deleted";
-export type ItemKind = "topic" | "link" | "merge";
+export type ItemKind = "topic" | "link" | "merge" | "fix";
 export type Status = "covered" | "weak" | "gap";
 
 export interface Settings {
@@ -121,6 +121,8 @@ export interface MapNode {
   linkFrom: string[];
   linkTo: string[];
   state: ItemState;
+  /** How many notes people left on it. */
+  notes?: number;
   pillarTitle?: string;
 }
 
@@ -142,6 +144,138 @@ export interface TopicDetail {
   children: NodeBrief[];
   linkFrom: NodeBrief[];
   linkTo: NodeBrief[];
+  page: (PageSummary & { metaDescription: string; h1: string; h2: string[]; canonical: string | null; noindex: boolean }) | null;
+  merges: { id: string; action: MergeSuggestion["action"]; keepTitle: string; count: number; keep: boolean }[];
+  noteCount: number;
+}
+
+export type Level = "high" | "medium" | "low";
+export interface Fix {
+  id: string;
+  check: string;
+  level: Level;
+  title: string;
+  detail: string;
+  copy?: string;
+  state: ItemState;
+}
+export interface SiteFix extends Fix {
+  url: string;
+  pageTitle: string;
+  nodeId: string | null;
+  nodeCode: string | null;
+  nodeTitle: string | null;
+}
+export interface FixList extends Paged<SiteFix> {
+  checked: number;
+  clean: number;
+  score: number | null;
+  levels: Record<Level, number>;
+  checks: { key: string; label: string; count: number }[];
+}
+export type LinkRow = Pick<LinkSuggestion, "id" | "from" | "fromTitle" | "fromCode" | "to" | "toTitle" | "toCode" | "anchor">;
+export type Improvements =
+  | {
+      kind: "page";
+      url: string;
+      checkedLive: boolean;
+      score: number;
+      fixes: Fix[];
+      answers: { label: string; ok: boolean; note: string }[];
+      facts: { status: number; ms: number; kb: number; words: number; headings: number; images: number; schema: string[]; updated: string | null } | null;
+      linksIn: LinkRow[];
+      linksOut: LinkRow[];
+    }
+  | { kind: "write"; brief: { title: string; h1: string; url: string; pageType: string; schema: string; sections: { heading: string; volume: number | null }[]; questions: string[] } };
+
+export interface Note {
+  id: string;
+  nodeId: string | null;
+  nodeTitle: string;
+  nodeCode: string | null;
+  body: string;
+  user: string;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface RunInfo {
+  id: string;
+  tool: string;
+  query: string;
+  summary: string;
+  cost: number;
+  user: string;
+  createdAt: number;
+}
+export interface TopicRef {
+  id: string;
+  code: string;
+  title: string;
+  status: Status;
+  matchedUrl: string | null;
+}
+export interface FoundKeyword {
+  kw: string;
+  volume: number | null;
+  kd: number | null;
+  cpc: number | null;
+  intent: Intent | null;
+  trend?: number[];
+  rankPos?: number | null;
+  rankUrl?: string;
+  topic: TopicRef | null;
+}
+export interface KeywordRun {
+  paid: boolean;
+  volume: number | null;
+  keywords: FoundKeyword[];
+}
+export interface OverviewRun {
+  overview: { lines: { text: string; heading: boolean }[]; sources: { domain: string; url: string; title: string }[] } | null;
+  organic: { position: number; domain: string; url: string; title: string }[];
+  questions: string[];
+  pending: boolean;
+  hidden: number;
+  topic: TopicRef | null;
+  mine: { position: number; url: string } | null;
+  citedAt: number | null;
+  own: string | null;
+  points: string[];
+  questionsToAnswer: string[];
+  steps: string[];
+  hasPage: boolean;
+}
+export interface RivalsRun {
+  asked: number;
+  rows: { domain: string; position: number | null; traffic: number; keywords: number; visibility: number; own: boolean; general: boolean }[];
+}
+export interface Ranks {
+  keywords: number;
+  traffic: number;
+  top3: number;
+  top10: number;
+  top20: number;
+  top50: number;
+}
+export interface AuditRun {
+  domain: string;
+  home: { title: string; metaDescription: string; h1: string; words: number; schema: string[]; ms: number } | null;
+  urls: number;
+  sections: { name: string; pages: number }[];
+  topics: (TopicRef & { volume: number | null; priority: number; theirs: string })[];
+  ranks: { rival: Ranks; own: Ranks | null } | null;
+  keywords: FoundKeyword[];
+  ownPages: number | null;
+}
+export interface BacklinksRun {
+  domain: string;
+  summary: { rank: number; backlinks: number; domains: number; nofollowDomains: number; broken: number; spam: number | null; firstSeen: string | null };
+  domains: { domain: string; rank: number; backlinks: number; spam: number | null; firstSeen: string }[];
+  links: { from: string; domain: string; title: string; to: string; anchor: string; follow: boolean; broken: boolean; rank: number; spam: number | null; firstSeen: string }[];
+}
+export interface LinkCheckRun {
+  domain: string;
+  rows: { url: string; status: number | null; links: { to: string; anchor: string; rel: string }[] }[];
 }
 
 export interface LinkSuggestion {
@@ -207,6 +341,8 @@ export interface Queues {
   improve: { open: number; next: { id: string; code: string; title: string; volume: number | null; priority: number }[] };
   links: { open: number; next: { id: string; fromCode: string | null; toCode: string | null; fromTitle: string; toTitle: string; anchor: string }[] };
   merges: { open: number; next: { id: string; action: MergeSuggestion["action"]; keepTitle: string; count: number }[] };
+  fixes: { open: number; score: number | null; next: { id: string; title: string; pageTitle: string; url: string; nodeId: string | null; nodeCode: string | null; level: Level }[] };
+  notes: { total: number; next: Omit<Note, "nodeCode">[] };
 }
 
 export interface Stats {
@@ -255,6 +391,7 @@ export interface Health {
   mail: { ok: boolean; host: string; local: boolean };
   dataforseo: { configured: boolean; balance: number | null };
   embedder: { engine: string; error: string | null };
+  tools: Record<"keywords" | "overview" | "competitors" | "audit" | "auditNew" | "backlinks", number>;
   markets: { key: string; label: string }[];
   budgets: { key: Settings["budget"]; existing: number; fresh: number; limits: { suggestions: number; related: number; ranked: number; overview: number } }[];
 }
@@ -382,6 +519,18 @@ const ZONES = [
   "oklch(0.5 0.15 330)",
 ];
 
+/** The same pillar colour as red, green and blue from 0 to 1, at another lightness, for places CSS cannot reach. */
+export function zoneRgb(zone: number, lightness: number): [number, number, number] {
+  const [, chroma, hue] = ZONES[Math.max(0, zone) % ZONES.length].match(/[\d.]+/g)!.map(Number);
+  const a = chroma * Math.cos((hue * Math.PI) / 180);
+  const b = chroma * Math.sin((hue * Math.PI) / 180);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const out = (x: number) => Math.min(1, Math.max(0, x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055));
+  return [out(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s), out(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s), out(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)];
+}
+
 export function zoneColor(zone: number): string {
   return zone < 0 ? "var(--ink)" : ZONES[zone % ZONES.length];
 }
@@ -397,6 +546,8 @@ export function zoneOfCode(code: string | null | undefined): number {
 export const fmt = {
   num: (n: number | null | undefined) => (n === null || n === undefined ? "–" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US")),
   money: (n: number) => (n === 0 ? "$0" : n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`),
+  /** A price small enough that rounding to cents would mislead. */
+  price: (n: number) => (n < 0.095 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`),
   path: (url: string) => {
     try {
       const u = new URL(url);
@@ -418,6 +569,7 @@ export const fmt = {
 };
 
 export const STATUS_LABEL: Record<Status, string> = { covered: "Covered", weak: "Weak", gap: "Gap" };
+export const LEVEL_LABEL: Record<Level, string> = { high: "Important", medium: "Worth doing", low: "Small win" };
 export const LINK_TYPE_LABEL: Record<LinkSuggestion["type"], string> = {
   "spoke-to-hub": "Topic to hub",
   "hub-to-spoke": "Hub to topic",

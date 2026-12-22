@@ -39,6 +39,9 @@ export function stems(s: string): string[] {
   return contentTokens(s).map(stem);
 }
 
+/** Words that change nothing about what a page has to say. */
+export const GENERIC = new Set(['close', 'closest', 'near', 'nearby', 'nearest', 'best', 'top', 'good', 'cheap', 'cheapest', 'online', 'place', 'local'].map(stem));
+
 export function normalizeKeyword(s: string): string {
   return s
     .toLowerCase()

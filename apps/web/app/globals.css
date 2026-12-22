@@ -47,6 +47,10 @@
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@theme {
+  --breakpoint-wide: 112.5rem;
+}
+
 @theme inline {
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-head), var(--font-body), ui-sans-serif, sans-serif;
@@ -81,6 +85,22 @@
 html {
   font-size: 15px;
   color-scheme: light;
+}
+/* everything is sized in rem, so a bigger screen gets a bigger interface as well as more columns */
+@media (min-width: 1920px) {
+  html {
+    font-size: 16px;
+  }
+}
+@media (min-width: 2560px) {
+  html {
+    font-size: 17.5px;
+  }
+}
+@media (min-width: 3200px) {
+  html {
+    font-size: 20px;
+  }
 }
 
 body {
@@ -190,14 +210,21 @@ body {
 
   .page {
     width: 100%;
-    max-width: 1560px;
-    margin-inline: auto;
-    padding: 0.25rem 1rem 2rem;
+    padding: 0.25rem 1rem 1.6rem;
   }
   @media (min-width: 1024px) {
     .page {
       padding-inline: 1.6rem;
     }
+  }
+  /* Cards on top of each other; the last one takes up what is left of the row. */
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .stack > :last-child {
+    flex: 1;
   }
   .queue-row {
     display: flex;
@@ -520,6 +547,65 @@ body {
     background-size: 220px 100%;
     background-repeat: no-repeat;
     animation: travel 1.3s linear infinite;
+  }
+
+  /* ── 3D map: names are HTML so they stay sharp, moved by the scene ─────── */
+  .space {
+    background: radial-gradient(90% 80% at 50% 42%, oklch(0.31 0.045 176), oklch(0.17 0.026 182) 78%);
+  }
+  .space canvas {
+    display: block;
+    cursor: grab;
+    touch-action: none;
+  }
+  .space canvas:active {
+    cursor: grabbing;
+  }
+  .space canvas[data-hover="true"] {
+    cursor: pointer;
+  }
+  .tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: 15rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    font-size: 0.82rem;
+    font-weight: 500;
+    line-height: 1.3;
+    color: oklch(0.95 0.01 165);
+    text-shadow: 0 0 3px oklch(0.15 0.03 180), 0 0 7px oklch(0.15 0.03 180), 0 1px 1px oklch(0.15 0.03 180);
+    visibility: hidden;
+    will-change: transform;
+  }
+  .tag-pillar {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #fff;
+  }
+  .tag-root {
+    font-family: var(--font-display);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #fff;
+  }
+  .tag-note::before {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    margin-right: 0.35em;
+    border-radius: 2px;
+    background: oklch(0.85 0.16 88);
+  }
+  .glass {
+    border: 1px solid oklch(1 0 0 / 0.12);
+    background: oklch(0.22 0.03 180 / 0.94);
+    color: var(--rail-ink);
+    box-shadow: 0 18px 40px -16px oklch(0.1 0.03 180 / 0.8);
   }
 
   /* ── Topical map ───────────────────────────────────────────────────────── */

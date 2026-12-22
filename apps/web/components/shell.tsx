@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { can, fmt, post, useApi, type AuthState, type Health, type Project, type User } from "@/lib/api";
 import { Mark } from "./art";
 import { Palette, ProjectTile } from "./palette";
-import { SECTIONS, sectionHref } from "./sections";
+import { sectionHref, sectionsFor } from "./sections";
 import { Avatar, Notice } from "./ui";
 
 const MeContext = createContext<User | null>(null);
@@ -34,7 +34,7 @@ export function Shell({ children }: { children: ReactNode }) {
   if (!user)
     return (
       <div className="frame flex">
-        <div className="m-3 hidden w-[88px] rounded-[18px] bg-rail lg:block" />
+        <div className="m-3 hidden w-[12.6rem] rounded-[18px] bg-rail lg:block wide:w-[14.5rem]" />
         <main className="flex-1 p-10">{error && <Notice tone="error">{error}</Notice>}</main>
       </div>
     );
@@ -99,20 +99,20 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
       {open && <div className="fixed inset-0 z-30 bg-rail/60 lg:hidden" onClick={close} aria-hidden />}
 
       <aside
-        className={`on-rail fixed inset-y-0 left-0 z-40 flex w-[248px] flex-none flex-col bg-rail text-rail-ink transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] lg:visible lg:sticky lg:top-6 lg:m-3 lg:mr-0 lg:h-[calc(100dvh-3rem)] lg:w-[88px] lg:translate-x-0 lg:rounded-[18px] ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
+        className={`on-rail fixed inset-y-0 left-0 z-40 flex w-[248px] flex-none flex-col bg-rail text-rail-ink transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] lg:visible lg:sticky lg:top-6 lg:m-3 lg:mr-0 lg:h-[calc(100dvh-3rem)] lg:w-[12.6rem] lg:translate-x-0 wide:w-[14.5rem] lg:rounded-[18px] ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
         aria-label="Main menu"
       >
-        <div className="flex h-16 flex-none items-center justify-between px-4 lg:h-[4.6rem] lg:justify-center lg:px-0">
+        <div className="flex h-16 flex-none items-center justify-between px-4">
           <Link href="/" className="flex items-center gap-2.5 rounded" onClick={close} aria-label="MapRank, all projects">
             <Mark />
-            <span className="font-display text-[1.2rem] font-bold tracking-tight lg:hidden">MapRank</span>
+            <span className="font-display text-[1.2rem] font-bold tracking-tight">MapRank</span>
           </Link>
           <button className="grid size-10 place-items-center rounded-md hover:bg-rail-2 lg:hidden" aria-label="Close menu" onClick={close}>
             <X className="size-4" />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 lg:px-2 lg:[scrollbar-width:none]">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
           <nav className="space-y-0.5" aria-label="Main">
             {item("/", FolderKanban, "Projects", pathname === "/", unopened.length)}
             {can(user, "editor") && item("/new", Plus, "New map", pathname === "/new")}
@@ -124,18 +124,25 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
             )}
           </nav>
           {project && (
-            <nav className="mt-2.5 space-y-0.5 border-t border-rail-line pt-2.5" aria-label="This project">
-              {SECTIONS.filter((s) => !s.existing || project.mode === "existing").map((s) => item(sectionHref(project.id, s.key), s.icon, s.label, s.key === view))}
+            <nav aria-label="This project">
+              {(["site", "tools"] as const).map((group) => (
+                <div key={group} className="mt-2.5 space-y-0.5 border-t border-rail-line pt-2.5">
+                  {group === "tools" && <p className="px-3 pb-1 text-[0.8rem] font-semibold text-rail-dim">Tools</p>}
+                  {sectionsFor(project.mode)
+                    .filter((s) => s.group === group)
+                    .map((s) => item(sectionHref(project.id, s.key), s.icon, s.label, s.key === view))}
+                </div>
+              ))}
             </nav>
           )}
         </div>
 
-        <div className="flex flex-none items-center gap-1 border-t border-rail-line p-2.5 lg:flex-col lg:py-3">
-          <Link href="/profile" onClick={close} aria-current={pathname === "/profile" ? "page" : undefined} title={`${user.name}, ${user.role}`} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full p-1 hover:bg-rail-2 lg:flex-none">
+        <div className="flex flex-none items-center gap-1 border-t border-rail-line p-2.5">
+          <Link href="/profile" onClick={close} aria-current={pathname === "/profile" ? "page" : undefined} title={`${user.name}, ${user.role}`} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full p-1 hover:bg-rail-2">
             <span className={`rounded-full ${pathname === "/profile" ? "ring-2 ring-lime" : "ring-2 ring-rail-line"}`}>
               <Avatar name={user.name} photo={user.photo} size={34} />
             </span>
-            <span className="min-w-0 lg:sr-only">
+            <span className="min-w-0">
               <span className="block truncate font-semibold leading-tight">{user.name}</span>
               <span className="block truncate text-[0.8rem] capitalize text-rail-dim">{user.role}</span>
             </span>
@@ -183,7 +190,7 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
             <DataPill />
             <span className="mx-2 hidden h-6 w-px bg-line-strong lg:block" aria-hidden />
             <Notifications projects={projects} />
-            <Link href="/profile" className="icon-btn hidden sm:grid" aria-label="Account settings" title="Account settings">
+            <Link href={activeId ? sectionHref(activeId, "settings") : "/profile"} className="icon-btn hidden sm:grid" aria-label={activeId ? "Project settings" : "Account settings"} title={activeId ? "Project settings" : "Account settings"}>
               <Settings className="size-5" />
             </Link>
           </div>
@@ -203,13 +210,13 @@ function RailItem({ href, icon: Icon, label, active, badge, onNavigate }: { href
       href={href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      className={`relative flex h-11 items-center gap-3 rounded-[11px] px-3 font-medium transition-colors lg:h-[3.15rem] lg:flex-col lg:justify-center lg:gap-[3px] lg:px-0 lg:text-[0.76rem] ${active ? "bg-rail-2 text-white" : "text-rail-dim hover:bg-rail-2/60 hover:text-rail-ink"}`}
+      className={`relative flex h-11 items-center gap-3 rounded-[10px] px-3 font-medium transition-colors lg:h-[2.2rem] lg:text-[0.92rem] wide:h-[2.5rem] ${active ? "bg-rail-2 text-white" : "text-rail-dim hover:bg-rail-2/60 hover:text-rail-ink"}`}
     >
-      {active && <span className="absolute inset-y-3 -left-3 w-[3px] rounded-r-full bg-lime lg:-left-2" aria-hidden />}
-      <Icon className={`size-[1.2rem] flex-none ${active ? "text-lime" : ""}`} strokeWidth={1.9} aria-hidden />
+      {active && <span className="absolute inset-y-2 -left-3 w-[3px] rounded-r-full bg-lime" aria-hidden />}
+      <Icon className={`size-[1.15rem] flex-none ${active ? "text-lime" : ""}`} strokeWidth={1.9} aria-hidden />
       <span>{label}</span>
       {badge ? (
-        <span className="count ml-auto lg:absolute lg:right-3 lg:top-1 lg:ml-0">
+        <span className="count ml-auto">
           {badge}
           <span className="sr-only"> not opened yet</span>
         </span>
@@ -280,7 +287,7 @@ function DataPill() {
               </div>
             ))}
           </dl>
-          <p className="hint mt-3 border-t border-line pt-3">Credit is only spent when you start an analysis with a paid keyword plan.</p>
+          <p className="hint mt-3 border-t border-line pt-3">Credit is only spent when you press a button that shows a price.</p>
         </div>
       )}
     </Popover>

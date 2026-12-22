@@ -4,7 +4,7 @@ import { Activity, ArrowRight, CircleUser, FolderKanban, Plus, Search, Users, ty
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { can, useApi, type Project, type TopicList, type User } from "@/lib/api";
-import { SECTIONS, sectionHref } from "./sections";
+import { sectionHref, sectionsFor } from "./sections";
 import { Plate } from "./ui";
 
 interface Item {
@@ -43,7 +43,7 @@ export function Palette({ user, projects, project, onClose }: { user: User; proj
     { id: "profile", group: "Go to", label: "Your profile", href: "/profile", icon: CircleUser },
   ];
   const items: Item[] = [
-    ...(project ? SECTIONS.filter((s) => !s.existing || project.mode === "existing").map((s) => ({ id: `s-${s.key}`, group: project.name, label: s.long, href: sectionHref(project.id, s.key), icon: s.icon })) : []),
+    ...(project ? sectionsFor(project.mode).map((s) => ({ id: `s-${s.key}`, group: project.name, label: s.long, href: sectionHref(project.id, s.key), icon: s.icon })) : []),
     ...projects.map((p) => ({ id: p.id, group: "Projects", label: p.name, note: p.mode === "existing" ? "Existing site" : "New site", href: `/project?id=${p.id}` })),
     ...pages,
   ].filter((i) => hit(`${i.label} ${i.group === project?.name ? "" : i.group}`));

@@ -25,7 +25,7 @@ interface SigninRow {
   location: string;
   device: string;
 }
-const ENTITY: Record<string, string> = { project: "project", topic: "topic", link: "link suggestion", merge: "combine suggestion", user: "person" };
+const ENTITY: Record<string, string> = { project: "project", topic: "topic", link: "link suggestion", merge: "combine suggestion", fix: "improvement", note: "note on", tool: "tool", user: "person" };
 
 export function ActivityLog() {
   const { get, set } = useUrlState();
@@ -43,6 +43,7 @@ export function ActivityLog() {
         { key: "all", label: "All", count: t?.all },
         { key: "projects", label: "Projects", count: t?.projects },
         { key: "suggestions", label: "Suggestions", count: t?.suggestions },
+        { key: "notes", label: "Notes and tools", count: t?.notes },
         { key: "people", label: "People", count: t?.people },
       ];
   return (

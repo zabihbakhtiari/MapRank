@@ -2,6 +2,10 @@
 
 Topical maps, internal links and pages to combine, for any website. Runs on your own computer.
 
+- **3D map** of every topic. Click one to see its page, what to improve and your notes.
+- **Improve:** on-page fixes with ready text to copy, checked against the live page.
+- **Tools:** keyword search, AI Overview search, competitor audit and backlink check.
+
 ## Start
 
 You need Node 24 or newer, and Docker Desktop for the local email inbox.
@@ -26,7 +30,7 @@ The first visit asks you to create the owner account. After that, invite people 
 
 Copy `apps/api/.env.example` to `apps/api/.env`.
 
-- **DataForSEO** adds search volume, difficulty and current rankings. Leave it empty to use free sources only.
+- **DataForSEO** adds search volume, difficulty and current rankings. Leave it empty to use free sources only: the map, improvements, keyword ideas, page comparison and link checks still work. Paid searches show their price on the button.
 - **SMTP_\*** and **MAIL_FROM** send real email. Left empty, all email goes to the local inbox and nobody outside receives it.
 
 Restart after changing them.

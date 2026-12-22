@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, CircleDashed, FileText, GitMerge, KeyRound, Link2, type LucideIcon } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CircleDashed, FileText, GitMerge, KeyRound, Link2, ListChecks, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ACTION_LABEL, STATUS_LABEL, fmt, useApi, zoneColor, type MapNode, type Queues, type Stats, type Status } from "@/lib/api";
@@ -27,11 +27,32 @@ export function Overview({ project, summary }: ViewProps) {
 
   const writeNext = (
     <Queue title="Write next" open={q?.write.open} href={`${base}&view=topics&status=gap`} empty="No gaps left on the map.">
-      {q?.write.next.map((t) => (
-        <Link key={t.id} href={`${base}&view=topics&status=gap&node=${t.id}`} className="queue-row">
+      {q?.write.next.map((t, i) => (
+        <Link key={t.id} href={`${base}&view=topics&status=gap&node=${t.id}`} className={`queue-row ${existing && i > 3 ? "max-wide:hidden" : ""}`}>
           <Plate code={t.code} />
           <span className="min-w-0 flex-1 font-medium leading-snug">{t.title}</span>
           {t.volume !== null && <span className="flex-none text-[0.8667rem] text-ink-2">{fmt.num(t.volume)}/mo</span>}
+        </Link>
+      ))}
+    </Queue>
+  );
+
+  const depth = stats?.depth && (
+    <Card title="Clicks from the home page" href={`${base}&view=pages&tab=deep`} link="Too deep">
+      <Columns data={stats.depth} x="clicks" noun="pages" />
+    </Card>
+  );
+  const notes = (short: boolean) => (
+    <Queue title="Latest notes" open={q?.notes.total} href={`${base}&view=notes`} empty="No notes yet. Open any topic on the map to add one.">
+      {q?.notes.next.slice(0, short ? 4 : 8).map((n) => (
+        <Link key={n.id} href={n.nodeId ? `${base}&view=map&node=${n.nodeId}&panel=notes` : `${base}&view=notes`} className="queue-row !items-start">
+          {n.nodeId ? <Plate code={nodes.find((t) => t.id === n.nodeId)?.code ?? null} /> : <span className="tag tag-note mt-0.5">Map</span>}
+          <span className="min-w-0 flex-1">
+            <span className="line-clamp-2 font-medium leading-snug">{n.body}</span>
+            <span className="text-[0.8rem] text-ink-2">
+              {n.user}, {fmt.ago(n.createdAt)}
+            </span>
+          </span>
         </Link>
       ))}
     </Queue>
@@ -45,13 +66,14 @@ export function Overview({ project, summary }: ViewProps) {
         </Notice>
       ))}
 
-      <section aria-label="Key figures" className="panel grid grid-cols-2 gap-px overflow-hidden bg-line lg:grid-cols-[repeat(var(--n),minmax(0,1fr))]" style={{ ["--n" as string]: existing ? 5 : 3 }}>
+      <section aria-label="Key figures" className={`panel grid grid-cols-2 gap-px overflow-hidden bg-line lg:grid-cols-3 ${existing ? "xl:grid-cols-6" : ""}`}>
         {existing && (
           <Metric icon={CircleDashed} label="Topic coverage" value={`${Math.round(summary.coverage * 100)}%`} note="Weak topics count as half" href={`${base}&view=topics&status=covered`} />
         )}
         <Metric icon={FileText} label="Pages to write" value={q && fmt.num(q.write.open)} note={existing ? `${q ? fmt.num(q.improve.open) : "…"} more to improve` : `${counts.pillars} pillars`} href={`${base}&view=topics&status=gap`} />
         {existing && (
           <>
+            <Metric icon={ListChecks} label="On-page score" value={q && (q.fixes.score === null ? "–" : `${q.fixes.score}`)} note={`${q ? fmt.num(q.fixes.open) : "…"} things to fix`} href={`${base}&view=improve`} />
             <Metric icon={Link2} label="Links to add" value={q && fmt.num(q.links.open)} note={`${stats ? fmt.num(stats.progress.links) : "…"} already added`} href={`${base}&view=links`} />
             <Metric icon={GitMerge} label="Pages to combine" value={q && fmt.num(q.merges.open)} note={`${fmt.num(counts.pages)} pages read`} href={`${base}&view=merges`} />
           </>
@@ -66,7 +88,7 @@ export function Overview({ project, summary }: ViewProps) {
         {!existing && <Metric icon={CircleDashed} label="Topics planned" value={fmt.num(counts.topics)} note={`${stats?.progress.topics ?? 0} marked done`} href={`${base}&view=map`} />}
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+      <div className={`grid gap-4 *:min-w-0 lg:grid-cols-2 xl:grid-cols-3 ${existing ? "wide:grid-cols-4" : ""}`}>
         {existing && (
           <Card title="Topic status" href={`${base}&view=map`} link="Open the map">
             <RingWithKey
@@ -102,11 +124,11 @@ export function Overview({ project, summary }: ViewProps) {
         ) : (
           <About summary={summary} base={base} />
         )}
-        {!existing && writeNext}
+        {existing ? depth && <div className="hidden wide:contents">{depth}</div> : writeNext}
       </div>
 
-      <div className={`grid items-start gap-4 ${existing || stats?.difficulty ? "xl:grid-cols-3" : ""}`}>
-        <section className={`panel overflow-hidden ${existing || stats?.difficulty ? "xl:col-span-2" : ""}`}>
+      <div className={`grid gap-4 *:min-w-0 xl:grid-cols-3 ${existing ? "wide:grid-cols-4" : ""}`}>
+        <section className="panel overflow-hidden xl:col-span-2">
           <div className="panel-head">
             <h2 className="panel-title">{existing ? "Coverage by pillar" : "The plan by pillar"}</h2>
             {existing && (
@@ -161,26 +183,38 @@ export function Overview({ project, summary }: ViewProps) {
                 ))}
           </div>
         </section>
-        {!existing && stats?.difficulty && (
-          <Card title="Keyword difficulty" href={`${base}&view=topics&sort=kd`} link="Easiest first">
-            <Columns data={stats.difficulty} x="difficulty" noun="topics" />
-          </Card>
-        )}
-        {existing && (
-          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-1">
-            <About summary={summary} base={base} />
-            {stats?.depth && (
-              <Card title="Clicks from the home page" href={`${base}&view=pages&tab=deep`} link="Too deep">
-                <Columns data={stats.depth} x="clicks" noun="pages" />
+        {existing ? (
+          <>
+            <div className="stack">
+              <About summary={summary} base={base} />
+              {depth && <div className="wide:hidden">{depth}</div>}
+              {writeNext}
+            </div>
+            <div className="stack max-wide:hidden">{notes(false)}</div>
+          </>
+        ) : (
+          <div className="stack">
+            {stats?.difficulty && (
+              <Card title="Keyword difficulty" href={`${base}&view=topics&sort=kd`} link="Easiest first">
+                <Columns data={stats.difficulty} x="difficulty" noun="topics" />
               </Card>
             )}
-            {writeNext}
+            {notes(true)}
           </div>
         )}
       </div>
 
       {existing && (
-        <section aria-label="Work queues" className="grid items-start gap-4 lg:grid-cols-2">
+        <section aria-label="Work queues" className="grid gap-4 *:min-w-0 lg:grid-cols-2 wide:grid-cols-3">
+            <Queue title="Fix next" open={q?.fixes.open} href={`${base}&view=improve`} empty="Nothing to fix on the pages we read.">
+              {q?.fixes.next.map((f) => (
+                <Link key={f.id} href={f.nodeId ? `${base}&view=improve&node=${f.nodeId}&panel=improve` : `${base}&view=improve`} className="queue-row">
+                  <Plate code={f.nodeCode} />
+                  <span className="min-w-0 flex-1 truncate font-medium">{f.title}</span>
+                  <span className="max-w-[45%] truncate text-[0.8667rem] text-ink-2">{f.pageTitle}</span>
+                </Link>
+              ))}
+            </Queue>
             <Queue title="Link next" open={q?.links.open} href={`${base}&view=links`} empty="Every suggested link is dealt with.">
               {q?.links.next.map((l) => (
                 <Link key={l.id} href={`${base}&view=links`} className="queue-row" title={`${l.fromTitle} to ${l.toTitle}`}>
@@ -201,6 +235,7 @@ export function Overview({ project, summary }: ViewProps) {
                 </Link>
               ))}
             </Queue>
+            <div className="contents wide:hidden">{notes(true)}</div>
         </section>
       )}
 
@@ -252,7 +287,7 @@ function Card({ title, href, link, children }: { title: string; href: string; li
 function RingWithKey({ parts, icon, href, center, under }: { parts: Part[]; icon: (p: Part) => ReactNode; href: (p: Part) => string; center: string; under: string }) {
   const total = Math.max(1, parts.reduce((s, p) => s + p.value, 0));
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-4 sm:gap-x-6">
       <Ring parts={parts}>
         <span>
           <span className="block font-display text-[1.75rem] font-bold leading-none tracking-tight">{center}</span>

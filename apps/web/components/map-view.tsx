@@ -1,395 +1,201 @@
 "use client";
 
-import { Maximize2, Minus, Plus } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { STATUS_LABEL, useApi, zoneColor, type MapNode, type Project, type Status } from "@/lib/api";
+import { Box, ChevronLeft, ChevronRight, ExternalLink, Gauge, Maximize2, Minimize2, Minus, NotebookPen, Pause, Play, Plus, Scan, Waypoints, X, type LucideIcon } from "lucide-react";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { STATUS_LABEL, useApi, type MapNode, type Project, type Status } from "@/lib/api";
+import type { MapHandle } from "./map-3d";
+import { MapFlat } from "./map-flat";
+import { DRAWER_REM } from "./topic-drawer";
 import { Notice, Plate, StatusDot, useUrlState } from "./ui";
 
-interface Placed {
-  n: MapNode;
-  x: number;
-  y: number;
-  r: number;
-}
-interface Layout {
-  root: Placed | null;
-  pillars: Placed[];
-  topics: Placed[];
-  at: Map<string, Placed>;
-  size: number;
-}
-
-const HUB_R = 230;
-const FIRST_R = 330;
-const ROW = 52;
-const GAP = 40;
-
-/** Each pillar owns a wedge sized by its topic count. Topics fill arcs outward, most important first. */
-function layout(nodes: MapNode[]): Layout {
-  const root = nodes.find((n) => n.level === "root");
-  const pillars = nodes.filter((n) => n.level === "pillar");
-  const kids = new Map(pillars.map((p) => [p.id, nodes.filter((n) => n.level === "cluster" && n.parentId === p.id).sort((a, b) => b.priority - a.priority)]));
-  const weight = (p: MapNode) => Math.sqrt((kids.get(p.id)?.length ?? 0) + 2);
-  const total = pillars.reduce((s, p) => s + weight(p), 0) || 1;
-  const out: Layout = { root: null, pillars: [], topics: [], at: new Map(), size: FIRST_R + 80 };
-  const put = (n: MapNode, x: number, y: number, r: number) => {
-    const p = { n, x, y, r };
-    out.at.set(n.id, p);
-    out.size = Math.max(out.size, Math.hypot(x, y) + 36);
-    return p;
-  };
-  if (root) out.root = put(root, 0, 0, 44);
-  let angle = -Math.PI / 2;
-  pillars.forEach((p, i) => {
-    const wedge = (weight(p) / total) * Math.PI * 2;
-    const mid = angle + wedge / 2;
-    // neighbouring hubs step in and out so their names do not collide
-    const hub = HUB_R + (pillars.length > 7 && i % 2 ? -62 : 0);
-    out.pillars.push(put(p, Math.cos(mid) * hub, Math.sin(mid) * hub, 20));
-    const rest = [...(kids.get(p.id) ?? [])];
-    const usable = pillars.length === 1 ? wedge : wedge * 0.88;
-    for (let radius = FIRST_R; rest.length; radius += ROW) {
-      const row = rest.splice(0, Math.max(1, Math.floor((usable * radius) / GAP)));
-      const step = Math.min(usable / row.length, (GAP * 1.5) / radius);
-      row.forEach((n, k) => {
-        const a = mid + (k - (row.length - 1) / 2) * step;
-        out.topics.push(put(n, Math.cos(a) * radius, Math.sin(a) * radius, 6 + (n.priority / 100) * 10));
-      });
-    }
-    angle += wedge;
-  });
-  return out;
-}
-
-function Dot({ p }: { p: Placed }) {
-  const color = zoneColor(p.n.zone);
-  return (
-    <>
-      <circle r={p.r} fill={p.n.status === "covered" ? color : "var(--surface)"} stroke={color} strokeWidth="2.5" />
-      {p.n.status === "weak" && <path d={`M0 ${-p.r} A${p.r} ${p.r} 0 0 0 0 ${p.r} Z`} fill={color} />}
-    </>
-  );
-}
-
-const wrap = (s: string, max = 13): string[] => {
-  const lines = [""];
-  for (const w of s.split(" ")) {
-    const last = lines.length - 1;
-    if (lines[last] && (lines[last] + " " + w).length > max) lines.push(w);
-    else lines[last] = lines[last] ? `${lines[last]} ${w}` : w;
-  }
-  return lines.length > 3 ? [lines[0], lines[1], lines[2] + "…"] : lines;
-};
-
-const Scene = memo(function Scene({ l, selected, dim, onPick }: { l: Layout; selected: string; dim: (n: MapNode) => boolean; onPick: (id: string) => void }) {
-  const sel = l.at.get(selected);
-  const related = sel ? [...new Set([...sel.n.linkTo, ...sel.n.linkFrom])].map((id) => l.at.get(id)).filter((p): p is Placed => Boolean(p)) : [];
-  return (
-    <>
-      <g fill="none">
-        {l.pillars.map((p) => (
-          <line key={p.n.id} x1={0} y1={0} x2={p.x} y2={p.y} stroke="var(--line-strong)" strokeWidth="3" />
-        ))}
-        {l.topics.map((t) => {
-          const hub = l.at.get(t.n.parentId ?? "");
-          return hub && <line key={t.n.id} x1={hub.x} y1={hub.y} x2={t.x} y2={t.y} stroke={zoneColor(t.n.zone)} strokeOpacity={dim(t.n) ? 0.05 : 0.22} strokeWidth="1.4" />;
-        })}
-        {sel && related.map((r) => <path key={r.n.id} d={`M${sel.x} ${sel.y} Q${(sel.x + r.x) * 0.36} ${(sel.y + r.y) * 0.36} ${r.x} ${r.y}`} stroke="var(--ink)" strokeWidth="2" strokeDasharray="6 5" />)}
-      </g>
-      {l.topics.map((t) => {
-        const left = t.x < 0;
-        return (
-          <g key={t.n.id} transform={`translate(${t.x} ${t.y})`} className="map-node" opacity={dim(t.n) ? 0.13 : 1} onClick={() => onPick(t.n.id)}>
-            <title>{`${t.n.code} ${t.n.title}: ${STATUS_LABEL[t.n.status]}, priority ${t.n.priority}`}</title>
-            <circle r={Math.max(t.r + 5, 16)} fill="transparent" />
-            {t.n.id === selected && <circle r={t.r + 6} fill="none" stroke="var(--lime)" strokeWidth="6" />}
-            <Dot p={t} />
-            {t.n.state === "done" && <path d="M-4 0 L-1 3.5 L4.5 -3.5" fill="none" stroke={t.n.status === "covered" ? "#fff" : "var(--ink)"} strokeWidth="2" strokeLinecap="round" />}
-            <text className="map-label" x={left ? -t.r - 5 : t.r + 5} dominantBaseline="central" textAnchor={left ? "end" : "start"}>
-              {t.n.title}
-            </text>
-          </g>
-        );
-      })}
-      {l.pillars.map((p) => (
-        <g
-          key={p.n.id}
-          transform={`translate(${p.x} ${p.y})`}
-          className="map-node"
-          role="button"
-          tabIndex={0}
-          aria-label={`Pillar ${p.n.code}: ${p.n.title}, ${STATUS_LABEL[p.n.status]}`}
-          onClick={() => onPick(p.n.id)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onPick(p.n.id);
-            }
-          }}
-        >
-          <rect x="-21" y="-19" width="42" height="38" rx="12" fill={zoneColor(p.n.zone)} stroke={p.n.id === selected ? "var(--lime)" : "var(--surface)"} strokeWidth={p.n.id === selected ? 6 : 4} />
-          <text textAnchor="middle" y="8" fill="#fff" fontSize="23" fontWeight="800">
-            {p.n.code}
-          </text>
-          {wrap(p.n.title).map((line, i) => (
-            <text key={i} className="map-hub" textAnchor="middle" y={36 + i * 16}>
-              {line}
-            </text>
-          ))}
-        </g>
-      ))}
-      {l.root && (
-        <g className="map-node" onClick={() => onPick(l.root!.n.id)}>
-          <circle r="58" fill="var(--rail)" stroke={l.root.n.id === selected ? "var(--lime)" : "var(--surface)"} strokeWidth="6" />
-          {wrap(l.root.n.title, 12).map((line, i, all) => (
-            <text key={i} textAnchor="middle" y={6 + (i - (all.length - 1) / 2) * 19} fill="#fff" fontSize="17" fontWeight="800">
-              {line}
-            </text>
-          ))}
-        </g>
-      )}
-    </>
-  );
-});
-
-function CameraButton({ label, icon: Icon, onClick }: { label: string; icon: typeof Plus; onClick: () => void }) {
-  return (
-    <button aria-label={label} title={label} className="grid size-10 place-items-center border-r border-line last:border-0 hover:bg-sunken" onClick={onClick}>
-      <Icon className="size-4" />
-    </button>
-  );
-}
-
-const LABEL_PX = 12.5;
-
-/**
- * Names stay the same size on screen at every zoom, so zooming in makes room for more of them.
- * The most important topics get theirs first; a name that would touch a dot or another name waits.
- */
-function placeLabels(svg: SVGSVGElement, l: Layout, cam: { x: number; y: number; k: number }, dim: (n: MapNode) => boolean) {
-  const { width, height } = svg.getBoundingClientRect();
-  const labels = svg.querySelectorAll<SVGTextElement>(".map-label");
-  const { x: ox, y: oy, k } = cam;
-  type Box = [number, number, number, number];
-  type Spot = { b: Box; dx: number; dy: number; anchor: string };
-  // a coarse grid keeps this fast with hundreds of topics
-  const CELL = 64;
-  const grid = new Map<string, Box[]>();
-  const cells = (b: Box, fn: (key: string) => boolean | void) => {
-    for (let cx = Math.floor(b[0] / CELL); cx <= Math.floor(b[2] / CELL); cx++) for (let cy = Math.floor(b[1] / CELL); cy <= Math.floor(b[3] / CELL); cy++) if (fn(`${cx},${cy}`)) return true;
-    return false;
-  };
-  const add = (b: Box) => void cells(b, (key) => void (grid.get(key)?.push(b) ?? grid.set(key, [b])));
-  const hits = (b: Box) => cells(b, (key) => grid.get(key)?.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]));
-
-  const seen = (x: number, y: number) => x > -40 && y > -40 && x < width + 40 && y < height + 40;
-  if (l.root) add([ox - 62 * k, oy - 62 * k, ox + 62 * k, oy + 62 * k]);
-  for (const p of l.pillars) {
-    const [x, y] = [p.x * k + ox, p.y * k + oy];
-    if (seen(x, y)) add([x - 55 * k, y - 22 * k, x + 55 * k, y + 74 * k]);
-  }
-  for (const t of l.topics) {
-    const [x, y, r] = [t.x * k + ox, t.y * k + oy, t.r * k + 1];
-    if (seen(x, y)) add([x - r, y - r, x + r, y + r]);
-  }
-  const order = l.topics.map((_, i) => i).sort((a, b) => l.topics[b].n.priority - l.topics[a].n.priority);
-  for (const i of order) {
-    const t = l.topics[i];
-    const el = labels[i];
-    if (!el) continue;
-    const [x, y] = [t.x * k + ox, t.y * k + oy];
-    let show = false;
-    if (seen(x, y) && !dim(t.n)) {
-      const w = t.n.title.length * LABEL_PX * 0.53;
-      const edge = t.r * k + 5;
-      const right: Spot = { b: [x + edge, y - 8, x + edge + w, y + 8], dx: edge, dy: 0, anchor: "start" };
-      const left: Spot = { b: [x - edge - w, y - 8, x - edge, y + 8], dx: -edge, dy: 0, anchor: "end" };
-      const below: Spot = { b: [x - w / 2, y + edge, x + w / 2, y + edge + 15], dx: 0, dy: edge + 7, anchor: "middle" };
-      const above: Spot = { b: [x - w / 2, y - edge - 15, x + w / 2, y - edge], dx: 0, dy: -edge - 7, anchor: "middle" };
-      const spot = (t.x < 0 ? [left, right, below, above] : [right, left, below, above]).find(({ b }) => b[0] > 4 && b[1] > 4 && b[2] < width - 4 && b[3] < height - 4 && !hits(b));
-      if (spot) {
-        show = true;
-        add(spot.b);
-        el.setAttribute("x", String(spot.dx / k));
-        el.setAttribute("y", String(spot.dy / k));
-        el.setAttribute("text-anchor", spot.anchor);
-      }
-    }
-    el.toggleAttribute("data-show", show);
-  }
-}
+const Map3D = dynamic(() => import("./map-3d"), { ssr: false, loading: () => <div className="space absolute inset-0" /> });
+const NONE: MapNode[] = [];
 
 export function MapView({ project }: { project: Project }) {
   const { get, set } = useUrlState();
   const { data, error } = useApi<{ nodes: MapNode[] }>(`/projects/${project.id}/map`);
-  const l = useMemo(() => layout(data?.nodes ?? []), [data]);
+  const nodes = data?.nodes ?? NONE;
   const [status, setStatus] = useState<Status | "">("");
   const [pillar, setPillar] = useState("");
+  const [spin, setSpin] = useState(true);
+  const [noWebgl, setNoWebgl] = useState(false);
+  const [big, setBig] = useState(false);
+  const map = useRef<MapHandle>(null);
+  const keyPanel = useRef<HTMLElement>(null);
   const selected = get("node");
+  const flat = noWebgl || get("style") === "flat";
   const existing = project.mode === "existing";
+  const pillars = useMemo(() => nodes.filter((n) => n.level === "pillar"), [nodes]);
+  const size = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of nodes) if (n.level === "cluster" && n.parentId) m.set(n.parentId, (m.get(n.parentId) ?? 0) + 1);
+    return m;
+  }, [nodes]);
 
-  const svg = useRef<SVGSVGElement>(null);
-  const scene = useRef<SVGGElement>(null);
-  const cam = useRef({ x: 0, y: 0, k: 1 });
-  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
-  const frame = useRef(0);
-  const dimRef = useRef<(n: MapNode) => boolean>(() => false);
-  const pinch = useRef(new Map<number, { x: number; y: number }>());
+  const dim = useCallback((n: MapNode) => Boolean((status && n.status !== status && n.level !== "root") || (pillar && n.id !== pillar && n.parentId !== pillar)), [status, pillar]);
 
-  // The camera moves outside React: panning a 700-topic map must not re-render it.
-  const paint = useCallback(() => {
-    const { x, y, k } = cam.current;
-    scene.current?.setAttribute("transform", `translate(${x} ${y}) scale(${k})`);
-    svg.current?.style.setProperty("--label", `${LABEL_PX / k}px`);
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => svg.current && placeLabels(svg.current, l, cam.current, dimRef.current));
-  }, [l]);
-  const fit = useCallback(
-    (to?: { x: number; y: number; size: number }) => {
-      const box = svg.current?.getBoundingClientRect();
-      if (!box?.width) return;
-      const t = to ?? { x: 0, y: 0, size: l.size };
-      // on a wide screen the key floats over the right side, so the map centres in what is left
-      const width = box.width - (box.width > 860 ? 280 : 0);
-      const height = box.height - (box.width > 860 ? 0 : 60); // room for the zoom buttons
-      const k = Math.min(2, Math.min(width, height) / (t.size * 2));
-      cam.current = { k, x: width / 2 - t.x * k, y: height / 2 - t.y * k };
-      paint();
+  // the order people browse in: a pillar, its topics, then the next pillar
+  const order = useMemo(() => [...nodes.filter((n) => n.level === "root"), ...pillars.flatMap((p) => [p, ...nodes.filter((n) => n.parentId === p.id && n.level === "cluster")])].filter((n) => !dim(n)), [nodes, pillars, dim]);
+  const at = order.findIndex((n) => n.id === selected);
+  const node = nodes.find((n) => n.id === selected);
+  const step = useCallback(
+    (by: number) => {
+      if (order.length) set({ node: order[at < 0 ? (by > 0 ? 0 : order.length - 1) : (at + by + order.length) % order.length].id });
     },
-    [l, paint],
-  );
-  const zoom = useCallback(
-    (factor: number, px?: number, py?: number) => {
-      const box = svg.current!.getBoundingClientRect();
-      const cx = px === undefined ? box.width / 2 : px - box.left;
-      const cy = py === undefined ? box.height / 2 : py - box.top;
-      const c = cam.current;
-      const k = Math.min(4, Math.max(0.15, c.k * factor));
-      cam.current = { k, x: cx - ((cx - c.x) / c.k) * k, y: cy - ((cy - c.y) / c.k) * k };
-      paint();
-    },
-    [paint],
+    [order, at, set],
   );
   useEffect(() => {
-    fit();
-    const el = svg.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.("input, textarea, select, dialog, [role=tab]")) return;
+      if (e.key === "ArrowRight") step(1);
+      else if (e.key === "ArrowLeft") step(-1);
+      else return;
       e.preventDefault();
-      zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), e.clientX, e.clientY);
     };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    const ro = new ResizeObserver(() => fit());
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      ro.disconnect();
-    };
-  }, [fit, zoom]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [step]);
 
-  const dim = useCallback((n: MapNode) => Boolean((status && n.status !== status) || (pillar && n.id !== pillar && n.parentId !== pillar)), [status, pillar]);
+  // Escape leaves the browser's full screen without telling the page, so listen for it
   useEffect(() => {
-    dimRef.current = dim;
-    paint();
-  }, [dim, paint]);
-  const setRef = useRef(set);
-  useEffect(() => {
-    setRef.current = set;
-  });
-  const pick = useCallback((node: string) => {
-    if (!drag.current?.moved) setRef.current({ node });
+    const onChange = () => !document.fullscreenElement && setBig(false);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
+  function toggleBig() {
+    setBig(!big);
+    if (big) void (document.fullscreenElement && document.exitFullscreen());
+    else document.documentElement.requestFullscreen?.().catch(() => {}); // filling the window is enough when the browser says no
+  }
 
-  function focusPillar(p: Placed) {
-    if (pillar === p.n.id) {
-      setPillar("");
-      fit();
-      return;
-    }
-    setPillar(p.n.id);
-    const group = [p, ...l.topics.filter((t) => t.n.parentId === p.n.id)];
-    const xs = group.map((g) => g.x);
-    const ys = group.map((g) => g.y);
-    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    fit({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) / 2 + 110 });
+  function focusPillar(id: string) {
+    const next = pillar === id ? "" : id;
+    setPillar(next);
+    if (selected) set({ node: null });
+    map.current?.fit(next ? [next, ...nodes.filter((n) => n.parentId === next).map((n) => n.id)] : undefined);
   }
 
   if (error) return <Notice tone="error">{error}</Notice>;
+  const label = `Topical map of ${project.name}. The Topics page lists the same content as a table.`;
+  const shared = { nodes, selected, dim, left: keyPanel, label, ref: map, onPick: (id: string) => set({ node: id }) };
   return (
-    <div className="panel relative flex min-h-[560px] flex-1 flex-col overflow-hidden lg:min-h-[480px]">
-      <div className="relative min-h-[380px] min-w-0 flex-1 bg-surface lg:min-h-0">
-        <svg
-          ref={svg}
-          className="map absolute inset-0 size-full touch-none select-none"
-          role="group"
-          aria-label={`Topical map of ${project.name}. The Topics tab lists the same content as a table.`}
-          onPointerDown={(e) => {
-            pinch.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            drag.current = { x: e.clientX, y: e.clientY, moved: false };
-          }}
-          onPointerMove={(e) => {
-            const prev = pinch.current.get(e.pointerId);
-            if (!prev || !drag.current) return;
-            const other = [...pinch.current].find(([id]) => id !== e.pointerId)?.[1];
-            pinch.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            if (other) {
-              const d = (p: { x: number; y: number }) => Math.hypot(p.x - other.x, p.y - other.y);
-              zoom(d({ x: e.clientX, y: e.clientY }) / Math.max(1, d(prev)), (e.clientX + other.x) / 2, (e.clientY + other.y) / 2);
-              drag.current.moved = true;
-              return;
-            }
-            if (!drag.current.moved && Math.hypot(e.clientX - drag.current.x, e.clientY - drag.current.y) < 5) return;
-            if (!drag.current.moved) svg.current?.setPointerCapture(e.pointerId);
-            drag.current.moved = true;
-            cam.current.x += e.clientX - prev.x;
-            cam.current.y += e.clientY - prev.y;
-            paint();
-          }}
-          onPointerUp={(e) => pinch.current.delete(e.pointerId)}
-          onPointerCancel={(e) => pinch.current.delete(e.pointerId)}
-        >
-          <g ref={scene}>
-            <Scene l={l} selected={selected} dim={dim} onPick={pick} />
-          </g>
-        </svg>
-        <div className="absolute bottom-4 left-4 flex overflow-hidden rounded-xl bg-surface shadow-[var(--shadow),0_0_0_1px_var(--line)]">
-          <CameraButton label="Zoom in" icon={Plus} onClick={() => zoom(1.35)} />
-          <CameraButton label="Zoom out" icon={Minus} onClick={() => zoom(1 / 1.35)} />
-          <CameraButton
-            label="Show the whole map"
-            icon={Maximize2}
-            onClick={() => {
-              setPillar("");
-              fit();
-            }}
-          />
-        </div>
+    <div className={big ? "fixed inset-0 z-30 flex flex-col bg-rail" : "relative flex min-h-[560px] flex-1 flex-col overflow-hidden rounded-[var(--card)] bg-surface shadow-[var(--shadow-card)] lg:min-h-[480px]"}>
+      <div className="relative min-h-[420px] min-w-0 flex-1 lg:min-h-0">
+        {nodes.length > 0 &&
+          (flat ? (
+            <MapFlat {...shared} />
+          ) : (
+            <Map3D {...shared} spin={spin} rightRem={selected ? DRAWER_REM : 0} onFail={() => setNoWebgl(true)}>
+              {node && (
+                <div className="glass pop hidden items-center gap-1 rounded-xl p-1 sm:flex">
+                  <Quick icon={Gauge} label="Improvements" onClick={() => set({ panel: "improve" })} />
+                  <Quick icon={NotebookPen} label={node.notes ? `Notes (${node.notes})` : "Add note"} onClick={() => set({ panel: "notes" })} />
+                  {node.matchedUrl && (
+                    <a href={node.matchedUrl} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-[0.88rem] font-semibold hover:bg-white/10">
+                      <ExternalLink className="size-4 text-lime" aria-hidden /> Open page
+                    </a>
+                  )}
+                </div>
+              )}
+            </Map3D>
+          ))}
         {!data && <p className="absolute inset-0 grid place-items-center text-ink-2">Drawing the map…</p>}
+
+        <div className={`on-rail absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-2 sm:inset-x-4 sm:bottom-4 ${selected ? "sm:pr-[31rem]" : ""}`}>
+          <Bar>
+            <Tool icon={Minus} label="Zoom out" onClick={() => map.current?.zoom(1 / 1.35)} />
+            <Tool icon={Plus} label="Zoom in" onClick={() => map.current?.zoom(1.35)} />
+            <Tool
+              icon={Scan}
+              label="Show the whole map"
+              onClick={() => {
+                setPillar("");
+                if (selected) set({ node: null });
+                map.current?.fit();
+              }}
+            />
+            {!flat && <Tool icon={spin ? Pause : Play} label={spin ? "Stop turning" : "Turn slowly"} onClick={() => setSpin(!spin)} />}
+            <Tool icon={big ? Minimize2 : Maximize2} label={big ? "Leave full screen" : "Full screen"} onClick={toggleBig} />
+          </Bar>
+          <Bar>
+            <Tool icon={ChevronLeft} label="Previous topic" onClick={() => step(-1)} />
+            <span className="min-w-[7.5rem] px-1 text-center text-[0.88rem] font-medium" aria-live="polite">
+              {at >= 0 ? `${order[at].code}, ${at + 1} of ${order.length}` : `Browse ${order.length}`}
+            </span>
+            <Tool icon={ChevronRight} label="Next topic" onClick={() => step(1)} />
+          </Bar>
+          {!noWebgl && (
+            <Bar label="Map style">
+              {(
+                [
+                  ["", "3D", Box],
+                  ["flat", "Flat", Waypoints],
+                ] as const
+              ).map(([key, name, Icon]) => (
+                <button key={name} aria-pressed={flat === (key === "flat")} onClick={() => set({ style: key || null })} className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[0.88rem] font-semibold ${flat === (key === "flat") ? "bg-white/15 text-white" : "text-rail-dim hover:text-white"}`}>
+                  <Icon className="size-4" aria-hidden /> {name}
+                </button>
+              ))}
+            </Bar>
+          )}
+        </div>
       </div>
 
-      <aside className="flex max-h-[300px] w-full flex-none flex-col border-t border-line bg-surface lg:absolute lg:right-4 lg:top-4 lg:max-h-[calc(100%-2rem)] lg:w-[272px] lg:rounded-2xl lg:border-0 lg:shadow-[var(--shadow),0_0_0_1px_var(--line)]" aria-label="Map key">
+      <aside
+        ref={keyPanel}
+        className={`flex max-h-[300px] w-full flex-none flex-col ${flat ? "bg-surface lg:shadow-[var(--shadow),0_0_0_1px_var(--line)]" : "glass on-rail max-lg:border-0"} lg:absolute lg:left-4 lg:top-4 lg:max-h-[calc(100%-6.5rem)] lg:w-[18rem] lg:rounded-2xl ${selected ? "max-wide:hidden" : ""}`}
+        aria-label="Map key"
+      >
         {existing && (
-          <div className="flex gap-1.5 border-b border-line p-3" role="group" aria-label="Show only">
-            {(["covered", "weak", "gap"] as Status[]).map((s) => (
-              <button key={s} aria-pressed={status === s} className={`btn btn-sm flex-1 ${status === s ? "!border-rail !bg-rail !bg-none !text-white" : ""}`} onClick={() => setStatus(status === s ? "" : s)}>
-                {status !== s && <StatusDot status={s} />} {STATUS_LABEL[s]}
-              </button>
-            ))}
+          <div className={`flex gap-1.5 border-b p-3 ${flat ? "border-line" : "border-white/10"}`} role="group" aria-label="Show only">
+            {(["covered", "weak", "gap"] as Status[]).map((s) => {
+              const on = status === s;
+              return (
+                <button key={s} aria-pressed={on} onClick={() => setStatus(on ? "" : s)} className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[0.86rem] font-semibold ${on ? "bg-lime text-rail" : flat ? "bg-sunken hover:bg-line" : "bg-white/10 hover:bg-white/20"}`}>
+                  {!on && <StatusDot status={s} />} {STATUS_LABEL[s]}
+                </button>
+              );
+            })}
           </div>
         )}
         <ul className="min-h-0 flex-1 overflow-y-auto p-2">
-          {l.pillars.map((p) => (
-            <li key={p.n.id}>
-              <button aria-pressed={pillar === p.n.id} onClick={() => focusPillar(p)} className={`flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left ${pillar === p.n.id ? "bg-brand-wash font-semibold" : "hover:bg-sunken"}`}>
-                <Plate code={p.n.code} />
-                <span className="min-w-0 flex-1 truncate">{p.n.title}</span>
-                <span className="text-[0.8667rem] text-ink-2">{l.topics.filter((t) => t.n.parentId === p.n.id).length}</span>
+          {pillars.map((p) => (
+            <li key={p.id}>
+              <button aria-pressed={pillar === p.id} onClick={() => focusPillar(p.id)} className={`flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left ${pillar === p.id ? (flat ? "bg-brand-wash font-semibold" : "bg-white/15 font-semibold") : flat ? "hover:bg-sunken" : "hover:bg-white/10"}`}>
+                <Plate code={p.code} />
+                <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                {pillar === p.id ? <X className="size-4 flex-none" aria-hidden /> : <span className={`text-[0.8667rem] ${flat ? "text-ink-2" : "text-rail-dim"}`}>{size.get(p.id) ?? 0}</span>}
               </button>
             </li>
           ))}
         </ul>
-        <p className="hidden border-t border-line p-3 text-[0.8rem] text-ink-2 lg:block">Bigger dots matter more. Scroll to zoom, drag to move, click a topic to see its page and links.</p>
+        <p className={`hidden border-t p-3 text-[0.8rem] lg:block ${flat ? "border-line text-ink-2" : "border-white/10 text-rail-dim"}`}>
+          {flat ? "Bigger dots matter more. Scroll to zoom, drag to move, click a topic to see its page." : "Drag to turn, scroll to zoom, click a topic to go to it. Arrow keys move to the next one. A yellow mark means it has a note."}
+        </p>
       </aside>
     </div>
+  );
+}
+
+function Bar({ label, children }: { label?: string; children: React.ReactNode }) {
+  return (
+    <div className="glass flex items-center rounded-xl p-1" role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+function Tool({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+  return (
+    <button aria-label={label} title={label} onClick={onClick} className="grid size-9 place-items-center rounded-lg hover:bg-white/10">
+      <Icon className="size-4" />
+    </button>
+  );
+}
+function Quick({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[0.88rem] font-semibold hover:bg-white/10">
+      <Icon className="size-4 text-lime" aria-hidden /> {label}
+    </button>
   );
 }

@@ -10,7 +10,7 @@ import { expandKeywords } from './expand.ts';
 import { classifyIntent } from './intent.ts';
 import { buildLinkGraph, planLinks } from './links.ts';
 import { WEAK, buildMap, mapCoverage, scorePriorities } from './map.ts';
-import { normalizeKeyword, stems } from './text.ts';
+import { GENERIC, normalizeKeyword, stem, stems } from './text.ts';
 import { understandSeed, understandSite, type Understanding } from './understand.ts';
 import { Mat, centroid, normalize, topNeighbors, type Neighbor } from './vec.ts';
 
@@ -23,6 +23,7 @@ export interface RunOptions {
 const MAX_KEYWORDS = 3500;
 const MAX_TOPICS = 700;
 /** Sample places. Their shared direction in embedding space is what a "location variant" keyword looks like. */
+const GAMES = new Set(['roblox', 'blox', 'tarkov', 'fortnite', 'minecraft', 'xbox', 'playstation', 'ps3', 'ps4', 'ps5', 'nintendo', 'fallout', 'skyrim', 'warframe', 'runescape', 'osrs', 'palworld', 'terraria', 'gta', 'helldivers', 'stoneback', 'lyrics', 'imdb', 'wowhead']);
 const PLACES = ['new york', 'london', 'chicago', 'los angeles', 'houston tx', 'california', 'toronto', 'sydney', 'dubai', 'mumbai', 'florida', 'uk', 'birmingham al', 'manchester', 'ohio', 'nashville tn', 'seattle', 'melbourne', 'karachi', 'dublin'];
 
 export async function runPipeline(project: Project, opts: RunOptions): Promise<{ cost: number }> {
@@ -172,6 +173,15 @@ export async function runPipeline(project: Project, opts: RunOptions): Promise<{
 
   // Brand searches belong to the home page; they are not topics.
   let all = [...kw.values()].filter((k) => !k.kw.split(' ').some((t) => u.brandTokens.has(t)));
+  // "Scrap metal" is also a thing in half a dozen games. Leave those out unless the site is about them.
+  const said = new Set(stems(`${context.centralEntity} ${context.sourceContext} ${pages.map((p) => `${p.title} ${p.text}`).join(' ')}`));
+  all = all.filter((k) => {
+    const words = k.kw.split(' ');
+    if (words.some((w) => GAMES.has(w) && !said.has(stem(w)))) return false;
+    // measured as a search for one particular company or place, and the site never names it
+    const elsewhere = existing && (k as Keyword & { dfsIntent?: Intent }).dfsIntent === 'navigational' && !k.sources.includes('seed') && !k.sources.includes('site');
+    return !elsewhere || stems(k.kw).every((s) => said.has(s) || GENERIC.has(s));
+  });
   for (const k of all) k.intent = (k as Keyword & { dfsIntent?: Intent }).dfsIntent ?? classifyIntent(k.kw);
   const value = (k: Keyword) => Math.log1p(k.volume ?? 0) * 2 + k.weight + (k.sources.includes('seed') ? 100 : 0) + (k.rankUrl ? 3 : 0);
   all.sort((a, b) => value(b) - value(a));

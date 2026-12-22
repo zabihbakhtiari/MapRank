@@ -191,3 +191,41 @@ test('changing your own password and email', async () => {
   assert.equal((await owner.call('PATCH', '/me', { email: 'new@example.test', password: 'fourth-Passphrase-4' })).body.user.email, 'new@example.test');
   assert.equal((await owner.call('PATCH', '/me', { photo: 'data:image/svg+xml;base64,AAAA' })).status, 400);
 });
+
+test('notes: write, edit, delete, and the log', async () => {
+  const { id } = (await owner.post('/projects', { mode: 'new', seed: 'tea', start: false })).body;
+  const base = `/projects/${id}/notes`;
+  assert.equal((await owner.post(base, { body: '   ' })).status, 400);
+  assert.equal((await owner.post(base, { body: 'hello', nodeId: 'nope' })).status, 404);
+  const note = (await owner.post(base, { body: 'Ask about oolong' })).body.id;
+  assert.equal((await owner.call('PATCH', `${base}/${note}`, { body: 'Ask about green tea' })).status, 200);
+  const list = (await owner.get(base)).body;
+  assert.deepEqual([list.total, list.items[0].body, list.items[0].user], [1, 'Ask about green tea', OWNER.name]);
+  assert.equal((await owner.get(`${base}?q=oolong`)).body.total, 0);
+
+  const other = (await owner.post('/projects', { mode: 'new', seed: 'coffee', start: false })).body.id;
+  assert.equal((await owner.call('DELETE', `/projects/${other}/notes/${note}`)).status, 404, 'a note is only reachable through its own project');
+  assert.equal((await owner.call('DELETE', `${base}/${note}`)).status, 200);
+  assert.equal((await owner.get(base)).body.total, 0);
+  assert.deepEqual((await owner.get('/log/activity?tab=notes')).body.items.map((r: any) => r.action), ['deleted', 'edited', 'added']);
+});
+
+test('tools: paid ones ask for keys, addresses inside the network are refused', async () => {
+  const { id } = (await owner.post('/projects', { mode: 'new', seed: 'tea', start: false })).body;
+  for (const [tool, body] of [['overview', { q: 'green tea' }], ['backlinks', { q: 'example.com' }], ['keywords', { q: 'green tea', paid: true }]] as const) {
+    const r = await owner.post(`/projects/${id}/tools/${tool}`, body);
+    assert.equal(r.status, 400, tool);
+    assert.match(r.body.error, /DataForSEO account/);
+  }
+  assert.equal((await owner.post(`/projects/${id}/tools/constructor`, {})).status, 404);
+  for (const q of ['127.0.0.1', 'localhost', '10.0.0.5', '192.168.1.1:8080', '']) assert.equal((await owner.post(`/projects/${id}/tools/audit`, { q })).status, 400, q);
+
+  // the page to check is this very server, so an unguarded fetch would answer
+  const run = await owner.post(`/projects/${id}/tools/linkcheck`, { q: 'example.com', urls: `http://127.0.0.1:${PORT}/auth/state` });
+  assert.equal(run.status, 200);
+  const saved = (await owner.get(`/projects/${id}/runs/${run.body.id}`)).body;
+  assert.deepEqual(saved.data.rows, [{ url: `http://127.0.0.1:${PORT}/auth/state`, status: null, links: [] }]);
+  assert.equal((await owner.get(`/projects/${id}/runs?tool=linkcheck`)).body.total, 1);
+  assert.equal((await owner.call('DELETE', `/projects/${id}/runs/${run.body.id}`)).status, 200);
+  assert.equal((await owner.get(`/projects/${id}/runs?tool=linkcheck`)).body.total, 0);
+});

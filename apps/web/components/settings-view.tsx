@@ -51,8 +51,12 @@ export function SettingsView({ project, onAnalyse, running }: { project: Project
   }
 
   return (
-    <div className="max-w-[860px] space-y-4">
-      {flash && <Notice tone={flash.ok ? "ok" : "error"}>{flash.text}</Notice>}
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem] *:min-w-0">
+      {flash && (
+        <div className="xl:col-span-2">
+          <Notice tone={flash.ok ? "ok" : "error"}>{flash.text}</Notice>
+        </div>
+      )}
       <form
         className="panel p-5"
         onSubmit={(e: FormEvent) => {
@@ -60,7 +64,7 @@ export function SettingsView({ project, onAnalyse, running }: { project: Project
           void save(false);
         }}
       >
-        <fieldset disabled={!edit || running} className="space-y-5">
+        <fieldset disabled={!edit || running} className="grid gap-5 lg:grid-cols-2 *:min-w-0">
           <div>
             <label className="label" htmlFor="s-name">
               Project name
@@ -87,13 +91,13 @@ export function SettingsView({ project, onAnalyse, running }: { project: Project
             <textarea className="field" rows={2} placeholder="Leave empty to have it written for you" {...field("sourceContext")} />
             <p className="hint">Why this site, and not another, should be the one answering. Decides which pillars are core.</p>
           </div>
-          <div>
+          <div className="lg:col-span-2">
             <label className="label" htmlFor="s-subtopics">
               Subtopics to include
             </label>
             <input className="field" placeholder="comma separated, up to 12" {...field("subtopics")} />
           </div>
-          <div className="grid gap-5 sm:grid-cols-3">
+          <div className="grid gap-5 sm:grid-cols-3 lg:col-span-2">
             <div>
               <label className="label" htmlFor="s-market">
                 Search market
@@ -127,7 +131,7 @@ export function SettingsView({ project, onAnalyse, running }: { project: Project
               </div>
             )}
           </div>
-          <label className="flex cursor-pointer items-center gap-2.5">
+          <label className="flex cursor-pointer items-center gap-2.5 lg:col-span-2">
             <input type="checkbox" className="check" checked={form.autocomplete} onChange={(e) => setForm({ ...form, autocomplete: e.target.checked })} />
             Use free autocomplete suggestions
           </label>

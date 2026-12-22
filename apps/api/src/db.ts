@@ -115,6 +115,33 @@ CREATE TABLE IF NOT EXISTS activity (
   detail TEXT
 );
 CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
+
+-- node_title is kept so a note still says what it was about when a new analysis drops the topic
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  node_id TEXT,
+  node_title TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_project ON notes(project_id, node_id);
+
+-- every tool result is kept, so opening it again costs nothing
+CREATE TABLE IF NOT EXISTS tool_runs (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  tool TEXT NOT NULL,
+  query TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  cost REAL NOT NULL,
+  json TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tool_runs_project ON tool_runs(project_id, tool);
 `);
 
 const hasColumn = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
@@ -154,6 +181,12 @@ trigger('log_item_add', 'AFTER INSERT ON item_state', `${LOG}, 'marked ' || new.
 trigger('log_item_edit', 'AFTER UPDATE OF state ON item_state WHEN old.state IS NOT new.state', `${LOG}, 'marked ' || new.state, new.kind, new.item_id, new.project_id, app_label(new.item_id), 'Was ' || old.state`);
 // deleting a project removes its item states too; that is one event, not thousands
 trigger('log_item_del', 'AFTER DELETE ON item_state WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'restored', old.kind, old.item_id, old.project_id, app_label(old.item_id), 'Was ' || old.state`);
+const ABOUT = (row: string) => `CASE ${row}.node_title WHEN '' THEN 'The whole map' ELSE ${row}.node_title END`;
+trigger('log_note_add', 'AFTER INSERT ON notes', `${LOG}, 'added', 'note', new.id, new.project_id, ${ABOUT('new')}, substr(new.body, 1, 160)`);
+trigger('log_note_edit', 'AFTER UPDATE OF body ON notes WHEN old.body IS NOT new.body', `${LOG}, 'edited', 'note', new.id, new.project_id, ${ABOUT('new')}, substr(new.body, 1, 160)`);
+trigger('log_note_del', 'AFTER DELETE ON notes WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'deleted', 'note', old.id, old.project_id, ${ABOUT('old')}, substr(old.body, 1, 160)`);
+trigger('log_run_add', 'AFTER INSERT ON tool_runs', `${LOG}, 'ran', 'tool', new.id, new.project_id, new.tool || ': ' || new.query, CASE WHEN new.cost > 0 THEN printf('Cost $%.3f', new.cost) END`);
+trigger('log_run_del', 'AFTER DELETE ON tool_runs WHEN EXISTS (SELECT 1 FROM projects WHERE id = old.project_id)', `${LOG}, 'deleted', 'tool', old.id, old.project_id, old.tool || ': ' || old.query, NULL`);
 trigger('log_user_add', 'AFTER INSERT ON users', `${LOG}, 'created', 'user', new.id, NULL, new.name, new.email || ' as ' || new.role`);
 trigger('log_user_del', 'AFTER DELETE ON users', `${LOG}, 'deleted', 'user', old.id, NULL, old.name, old.email`);
 trigger(
@@ -192,6 +225,26 @@ function toProject(r: Row): Project {
   };
 }
 
+export interface Note {
+  id: string;
+  nodeId: string | null;
+  nodeTitle: string;
+  body: string;
+  user: string;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface RunInfo {
+  id: string;
+  tool: string;
+  query: string;
+  summary: string;
+  cost: number;
+  user: string;
+  createdAt: number;
+}
+const toRun = (r: Row): RunInfo => ({ id: String(r.id), tool: r.tool as string, query: r.query as string, summary: r.summary as string, cost: r.cost as number, user: r.user_name as string, createdAt: r.created_at as number });
+
 const q = {
   list: db.prepare('SELECT * FROM projects ORDER BY updated_at DESC'),
   get: db.prepare('SELECT * FROM projects WHERE id = ?'),
@@ -211,11 +264,22 @@ const q = {
   delPages: db.prepare('DELETE FROM pages WHERE project_id = ?'),
   putPage: db.prepare('INSERT OR REPLACE INTO pages (project_id, url, json) VALUES (?, ?, ?)'),
   getPages: db.prepare('SELECT json FROM pages WHERE project_id = ?'),
+  getPage: db.prepare('SELECT json FROM pages WHERE project_id = ? AND url = ?'),
   countPages: db.prepare('SELECT COUNT(*) AS n FROM pages WHERE project_id = ?'),
   states: db.prepare('SELECT item_id, state FROM item_state WHERE project_id = ? AND kind = ?'),
   putState: db.prepare(
     'INSERT INTO item_state (project_id, kind, item_id, state, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, kind, item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at',
   ),
+  notes: db.prepare('SELECT * FROM notes WHERE project_id = ? ORDER BY id DESC'),
+  putNote: db.prepare('INSERT INTO notes (project_id, node_id, node_title, body, user_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  editNote: db.prepare('UPDATE notes SET body = ?, updated_at = ? WHERE id = ? AND project_id = ?'),
+  delNote: db.prepare('DELETE FROM notes WHERE id = ? AND project_id = ?'),
+  runs: db.prepare('SELECT id, tool, query, summary, cost, user_name, created_at FROM tool_runs WHERE project_id = ? AND tool = ? ORDER BY id DESC'),
+  getRun: db.prepare('SELECT * FROM tool_runs WHERE id = ? AND project_id = ?'),
+  putRun: db.prepare('INSERT INTO tool_runs (project_id, tool, query, summary, cost, json, user_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+  setRun: db.prepare('UPDATE tool_runs SET summary = ?, cost = cost + ?, json = ? WHERE id = ? AND project_id = ?'),
+  delRun: db.prepare('DELETE FROM tool_runs WHERE id = ? AND project_id = ?'),
+  addCost: db.prepare('UPDATE projects SET cost = cost + ? WHERE id = ?'),
   delState: db.prepare('DELETE FROM item_state WHERE project_id = ? AND kind = ? AND item_id = ?'),
   getVec: db.prepare('SELECT vec FROM embeddings WHERE key = ?'),
   putVec: db.prepare('INSERT OR REPLACE INTO embeddings (key, vec) VALUES (?, ?)'),
@@ -296,6 +360,10 @@ export const store = {
     });
   },
   loadPages: (projectId: string): PageRecord[] => (q.getPages.all(projectId) as { json: string }[]).map((r) => JSON.parse(r.json) as PageRecord),
+  getPage: (projectId: string, url: string): PageRecord | null => {
+    const r = q.getPage.get(projectId, url) as { json: string } | undefined;
+    return r ? (JSON.parse(r.json) as PageRecord) : null;
+  },
   countPages: (projectId: string): number => (q.countPages.get(projectId) as { n: number }).n,
 
   getStates(projectId: string, kind: ItemKind): Map<string, ItemState> {
@@ -313,6 +381,43 @@ export const store = {
       }
     });
   },
+
+  notes: (projectId: string): Note[] =>
+    (q.notes.all(projectId) as Row[]).map((r) => ({
+      id: String(r.id),
+      nodeId: (r.node_id as string) ?? null,
+      nodeTitle: r.node_title as string,
+      body: r.body as string,
+      user: r.user_name as string,
+      createdAt: r.created_at as number,
+      updatedAt: r.updated_at as number,
+    })),
+  addNote(projectId: string, nodeId: string | null, nodeTitle: string, body: string): string {
+    const now = Date.now();
+    return String(q.putNote.run(projectId, nodeId, nodeTitle, body, actor().name, now, now).lastInsertRowid);
+  },
+  editNote: (projectId: string, id: string, body: string): boolean => Number(q.editNote.run(body, Date.now(), id, projectId).changes) > 0,
+  deleteNote: (projectId: string, id: string): boolean => Number(q.delNote.run(id, projectId).changes) > 0,
+
+  runs: (projectId: string, tool: string): RunInfo[] => (q.runs.all(projectId, tool) as Row[]).map(toRun),
+  getRun: (projectId: string, id: string): { info: RunInfo; data: unknown } | null => {
+    const r = q.getRun.get(id, projectId) as Row | undefined;
+    return r ? { info: toRun(r), data: JSON.parse(r.json as string) } : null;
+  },
+  addRun(projectId: string, run: { tool: string; query: string; summary: string; cost: number; data: unknown }): string {
+    return tx(() => {
+      if (run.cost > 0) q.addCost.run(run.cost, projectId);
+      return String(q.putRun.run(projectId, run.tool, run.query, run.summary, run.cost, JSON.stringify(run.data), actor().name, Date.now()).lastInsertRowid);
+    });
+  },
+  /** Fills in a result that was still being worked on when it was saved. */
+  finishRun(projectId: string, id: string, run: { summary: string; cost: number; data: unknown }): void {
+    tx(() => {
+      if (run.cost > 0) q.addCost.run(run.cost, projectId);
+      q.setRun.run(run.summary, run.cost, JSON.stringify(run.data), id, projectId);
+    });
+  },
+  deleteRun: (projectId: string, id: string): boolean => Number(q.delRun.run(id, projectId).changes) > 0,
 
   getVec(key: string): Float32Array | null {
     const r = q.getVec.get(key) as { vec: Uint8Array } | undefined;

@@ -461,7 +461,7 @@ export function registerAuth(app: FastifyInstance): void {
 
   app.get<TeamQuery>('/log/activity', admin, async (req) => {
     const { tab = 'all', q: text = '' } = req.query;
-    const kinds: Record<string, string> = { projects: `entity = 'project'`, suggestions: `entity IN ('topic', 'link', 'merge')`, people: `entity = 'user'` };
+    const kinds: Record<string, string> = { projects: `entity = 'project'`, suggestions: `entity IN ('topic', 'link', 'merge', 'fix')`, notes: `entity IN ('note', 'tool')`, people: `entity = 'user'` };
     const tabs = db
       .prepare(`SELECT COUNT(*) AS "all", ${Object.entries(kinds).map(([k, c]) => `COALESCE(SUM(${c}), 0) AS ${k}`).join(', ')} FROM activity`)
       .get();

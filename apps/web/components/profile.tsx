@@ -20,8 +20,10 @@ async function shrink(file: File): Promise<string> {
 export function Profile() {
   const me = useMe();
   return (
-    <div className="page space-y-4 *:max-w-[860px]">
-      <PageHeader sub={<span className="first-letter:uppercase inline-block">{`${me.role}. ${ROLE_TEXT[me.role]}.`}</span>} />
+    <div className="page grid items-start gap-4 xl:grid-cols-2 wide:grid-cols-3 *:min-w-0">
+      <div className="xl:col-span-full">
+        <PageHeader sub={<span className="first-letter:uppercase inline-block">{`${me.role}. ${ROLE_TEXT[me.role]}.`}</span>} />
+      </div>
       <Details me={me} />
       <Password />
       <Sessions />

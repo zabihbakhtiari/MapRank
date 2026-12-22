@@ -29,6 +29,18 @@ export const BUDGETS = {
   deep: { suggestions: 1000, related: 600, ranked: 2000, overview: 700 },
 } as const;
 
+/** What one press of each tool's button costs, from the row limits below. */
+const LABS = (rows: number) => 0.012 + rows * 0.00012;
+export const TOOL_ROWS = { keywords: 200, rivals: 40, gap: 200 };
+export const TOOL_PRICES = {
+  keywords: LABS(TOOL_ROWS.keywords),
+  overview: 0.007,
+  competitors: LABS(TOOL_ROWS.rivals),
+  audit: 2 * LABS(1) + LABS(TOOL_ROWS.gap),
+  auditNew: LABS(1) + LABS(TOOL_ROWS.gap),
+  backlinks: 3 * 0.024 + 301 * 0.000036,
+};
+
 export function estimateCost(budget: keyof typeof BUDGETS, mode: 'existing' | 'new'): number {
   const b = BUDGETS[budget];
   let cost = 0;

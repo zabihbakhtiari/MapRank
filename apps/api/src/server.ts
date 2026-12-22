@@ -1,33 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply } from 'fastify';
 import { registerAuth } from './auth.ts';
-import { BUDGETS, PORT, estimateCost } from './config.ts';
+import { BUDGETS, PORT, TOOL_PRICES, estimateCost } from './config.ts';
 import { store, tx } from './db.ts';
-import { dfs, dfsConfigured } from './engine/dataforseo.ts';
+import { dfsConfigured } from './engine/dataforseo.ts';
 import { embedderStatus, warmEmbedder } from './engine/embed.ts';
 import { cancel, isRunning, lastEvent, startAnalysis, subscribe } from './jobs.ts';
+import { ADMIN, VIEWER, byTab, notFound, paged, sendCsv, withState, type Cell, type Query } from './lists.ts';
 import { mailStatus } from './mail.ts';
+import { credit, fixLabels, pageDetail, registerTools, siteFixes } from './tools.ts';
 import { MARKETS, type Budget, type ItemKind, type ItemState, type LinkSuggestion, type MapNode, type MergeSuggestion, type PageSummary, type Project, type ProjectSettings, type Summary } from './types.ts';
 
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
 // The browser only ever talks to the web app, which forwards /api to this server. No CORS on purpose.
 registerAuth(app);
-
-const VIEWER = { config: { access: 'viewer' as const } };
-const ADMIN = { config: { access: 'admin' as const } };
-
-const PER_PAGE = 20;
-
-function paged<T>(items: T[], pageRaw: unknown) {
-  const total = items.length;
-  const pages = Math.max(1, Math.ceil(total / PER_PAGE));
-  const page = Math.min(pages, Math.max(1, Number(pageRaw) || 1));
-  return { items: items.slice((page - 1) * PER_PAGE, page * PER_PAGE), page, pages, total, perPage: PER_PAGE };
-}
-
-function notFound(reply: FastifyReply, what = 'Project') {
-  return reply.code(404).send({ error: `${what} not found.` });
-}
+registerTools(app);
 
 function cleanDomain(raw: string): string {
   const s = raw.trim().replace(/\s+/g, '');
@@ -73,16 +60,14 @@ function projectView(p: Project) {
 }
 
 // ── Health and options ─────────────────────────────────────────────────────────
-let balanceCache: { at: number; value: number | null } = { at: 0, value: null };
-
 app.get('/health', async () => {
-  if (dfsConfigured() && Date.now() - balanceCache.at > 60_000) balanceCache = { at: Date.now(), value: await dfs.balance() };
   return {
     ok: true,
-    dataforseo: { configured: dfsConfigured(), balance: balanceCache.value },
+    dataforseo: { configured: dfsConfigured(), balance: await credit() },
     embedder: embedderStatus(),
     mail: await mailStatus(),
     markets: Object.entries(MARKETS).map(([key, m]) => ({ key, label: m.label })),
+    tools: TOOL_PRICES,
     budgets: (Object.keys(BUDGETS) as Budget[]).map((key) => ({ key, existing: estimateCost(key, 'existing'), fresh: estimateCost(key, 'new'), limits: BUDGETS[key] })),
   };
 });
@@ -206,11 +191,9 @@ app.get<{ Params: { id: string } }>('/projects/:id/events', (req, reply) => {
 });
 
 // ── Results ────────────────────────────────────────────────────────────────────
-type Query = Record<string, string | undefined>;
-const TABS = new Set(['open', 'done', 'dismissed', 'all']);
-
 /** Names for the activity log, so a line reads "B4 Sourdough hydration" and not an internal id. */
 function itemLabels(projectId: string, kind: ItemKind, ids: string[]): Map<string, string> {
+  if (kind === 'fix') return fixLabels(projectId, ids);
   const wanted = new Set(ids);
   const pairs: [string, string][] =
     kind === 'topic'
@@ -221,32 +204,17 @@ function itemLabels(projectId: string, kind: ItemKind, ids: string[]): Map<strin
   return new Map(pairs.filter(([id]) => wanted.has(id)));
 }
 
-function withState<T extends { id: string }>(projectId: string, kind: ItemKind, items: T[]) {
-  const states = store.getStates(projectId, kind);
-  const live: (T & { state: ItemState })[] = [];
-  for (const it of items) {
-    const state = states.get(it.id) ?? 'open';
-    if (state !== 'deleted') live.push({ ...it, state });
-  }
-  const tabs = { open: 0, done: 0, dismissed: 0, all: live.length };
-  for (const it of live) tabs[it.state as 'open' | 'done' | 'dismissed']++;
-  return { live, tabs };
-}
-
-function byTab<T extends { state: ItemState }>(items: T[], tabRaw: string | undefined): T[] {
-  const tab = TABS.has(tabRaw ?? '') ? tabRaw : 'open';
-  return tab === 'all' ? items : items.filter((x) => x.state === tab);
-}
-
 app.get<{ Params: { id: string } }>('/projects/:id/map', async (req, reply) => {
   const nodes = store.getResult<MapNode[]>(req.params.id, 'map');
   if (!nodes) return notFound(reply, 'Map');
   const states = store.getStates(req.params.id, 'topic');
+  const notes = new Map<string, number>();
+  for (const n of store.notes(req.params.id)) if (n.nodeId) notes.set(n.nodeId, (notes.get(n.nodeId) ?? 0) + 1);
   // the graph needs structure, not every keyword
   return {
     nodes: nodes
       .filter((n) => states.get(n.id) !== 'deleted')
-      .map((n) => ({ ...n, keywords: n.keywords.slice(0, 8), state: states.get(n.id) ?? 'open' })),
+      .map((n) => ({ ...n, keywords: n.keywords.slice(0, 8), state: states.get(n.id) ?? 'open', notes: notes.get(n.id) ?? 0 })),
   };
 });
 
@@ -262,11 +230,16 @@ app.get<{ Params: { id: string } }>('/projects/:id/queues', async (req, reply) =
   const links = open(withState(id, 'link', store.getResult<LinkSuggestion[]>(id, 'links') ?? []).live);
   const merges = open(withState(id, 'merge', store.getResult<MergeSuggestion[]>(id, 'merges') ?? []).live);
   const brief = (n: MapNode) => ({ id: n.id, code: n.code, title: n.title, volume: n.volume, priority: n.priority });
+  const fixes = siteFixes(id);
+  const todo = open(fixes.live);
+  const notes = store.notes(id);
   return {
-    write: { open: write.length, next: write.slice(0, 3).map(brief) },
-    improve: { open: improve.length, next: improve.slice(0, 3).map(brief) },
-    links: { open: links.length, next: links.slice(0, 3).map((l) => ({ id: l.id, fromCode: l.fromCode, toCode: l.toCode, fromTitle: l.fromTitle, toTitle: l.toTitle, anchor: l.anchor })) },
-    merges: { open: merges.length, next: merges.slice(0, 3).map((m) => ({ id: m.id, action: m.action, keepTitle: m.keepTitle, count: m.pages.length })) },
+    write: { open: write.length, next: write.slice(0, 8).map(brief) },
+    improve: { open: improve.length, next: improve.slice(0, 5).map(brief) },
+    links: { open: links.length, next: links.slice(0, 5).map((l) => ({ id: l.id, fromCode: l.fromCode, toCode: l.toCode, fromTitle: l.fromTitle, toTitle: l.toTitle, anchor: l.anchor })) },
+    merges: { open: merges.length, next: merges.slice(0, 5).map((m) => ({ id: m.id, action: m.action, keepTitle: m.keepTitle, count: m.pages.length })) },
+    fixes: { open: todo.length, score: fixes.score, next: todo.slice(0, 5).map((f) => ({ id: f.id, title: f.title, pageTitle: f.pageTitle, url: f.url, nodeId: f.nodeId, nodeCode: f.nodeCode, level: f.level })) },
+    notes: { total: notes.length, next: notes.slice(0, 8) },
   };
 });
 
@@ -311,6 +284,7 @@ app.get<{ Params: { id: string; nodeId: string } }>('/projects/:id/topics/:nodeI
     children: nodes.filter((n) => n.parentId === node.id).map((n) => brief(n.id)),
     linkFrom: node.linkFrom.map(brief).filter(Boolean),
     linkTo: node.linkTo.map(brief).filter(Boolean),
+    ...pageDetail(req.params.id, node),
   };
 });
 
@@ -400,7 +374,7 @@ app.get<{ Params: { id: string }; Querystring: Query }>('/projects/:id/pages', a
 app.post<{ Params: { id: string } }>('/projects/:id/state', async (req, reply) => {
   if (!store.getProject(req.params.id)) return notFound(reply);
   const b = (req.body ?? {}) as { kind?: ItemKind; ids?: string[]; state?: ItemState };
-  if (!b.kind || !['topic', 'link', 'merge'].includes(b.kind)) return reply.code(400).send({ error: 'Unknown item kind.' });
+  if (!b.kind || !['topic', 'link', 'merge', 'fix'].includes(b.kind)) return reply.code(400).send({ error: 'Unknown item kind.' });
   if (!b.state || !['open', 'done', 'dismissed', 'deleted'].includes(b.state)) return reply.code(400).send({ error: 'Unknown state.' });
   const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x) => typeof x === 'string').slice(0, 5000);
   if (!ids.length) return reply.code(400).send({ error: 'Nothing selected.' });
@@ -409,21 +383,11 @@ app.post<{ Params: { id: string } }>('/projects/:id/state', async (req, reply) =
 });
 
 // ── CSV export ─────────────────────────────────────────────────────────────────
-function csv(rows: (string | number | null | undefined)[][]): string {
-  const cell = (v: string | number | null | undefined) => {
-    let s = v === null || v === undefined ? '' : String(v);
-    // stop spreadsheet apps from running a cell as a formula
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return '\uFEFF' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
-}
-
 app.get<{ Params: { id: string; kind: string } }>('/projects/:id/export/:kind', async (req, reply) => {
   const { id, kind } = req.params;
   const project = store.getProject(id);
   if (!project) return notFound(reply);
-  let rows: (string | number | null | undefined)[][] | null = null;
+  let rows: Cell[][] | null = null;
   if (kind === 'topics') {
     const nodes = store.getResult<MapNode[]>(id, 'map');
     if (nodes) {
@@ -456,9 +420,14 @@ app.get<{ Params: { id: string; kind: string } }>('/projects/:id/export/:kind', 
       for (const p of pages) rows.push([p.url, p.title, p.wordCount, p.depth, p.inlinks, p.contentInlinks, p.outlinks, p.pagerank, p.nodeTitle, p.matchScore, p.rankedKeywords, p.flags.join(' | ')]);
     }
   }
+  if (kind === 'improve') {
+    const { live } = siteFixes(id);
+    if (live.length) rows = [['Importance', 'What', 'Page', 'Page title', 'Topic', 'How to fix it', 'Ready to use', 'Your status'], ...live.map((f) => [f.level, f.title, f.url, f.pageTitle, f.nodeTitle, f.detail, f.copy, f.state])];
+  } else if (kind === 'notes') {
+    rows = [['Topic', 'Note', 'By', 'Written'], ...store.notes(id).map((n) => [n.nodeTitle || 'The whole map', n.body, n.user, new Date(n.createdAt).toISOString()])];
+  }
   if (!rows) return notFound(reply, 'Export');
-  const file = `${project.name.replace(/[^a-z0-9.-]+/gi, '-').toLowerCase()}-${kind}.csv`;
-  return reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', `attachment; filename="${file}"`).send(csv(rows));
+  return sendCsv(reply, `${project.name}-${kind}`, rows);
 });
 
 app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {

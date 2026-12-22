@@ -17,7 +17,7 @@ export interface CrawlResult {
   sitemapUrls: number;
 }
 
-async function fetchText(url: string, signal: AbortSignal | undefined, timeoutMs: number, accept: string): Promise<{ status: number; url: string; type: string; body: string } | null> {
+export async function fetchText(url: string, signal: AbortSignal | undefined, timeoutMs: number, accept: string): Promise<{ status: number; url: string; type: string; body: string } | null> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
@@ -45,7 +45,7 @@ interface Robots {
   sitemaps: string[];
 }
 
-function parseRobots(txt: string): Robots {
+export function parseRobots(txt: string): Robots {
   const disallow: RegExp[] = [];
   const sitemaps: string[] = [];
   let applies = false;
@@ -69,7 +69,7 @@ function parseRobots(txt: string): Robots {
   return { disallow, sitemaps };
 }
 
-async function readSitemaps(urls: string[], host: string, limit: number, signal?: AbortSignal): Promise<string[]> {
+export async function readSitemaps(urls: string[], host: string, limit: number, signal?: AbortSignal, allowed: (url: string) => boolean = () => true): Promise<string[]> {
   const found = new Set<string>();
   const queue = [...new Set(urls)];
   const visited = new Set<string>();
@@ -85,7 +85,7 @@ async function readSitemaps(urls: string[], host: string, limit: number, signal?
       for (const m of r.body.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)\s*(?:\]\]>)?\s*<\/loc>/gi)) {
         const loc = m[1].replace(/&amp;/g, '&');
         if (isIndex || /\.xml(?:\.gz)?$/i.test(loc)) {
-          if (!loc.endsWith('.gz')) queue.push(loc);
+          if (!loc.endsWith('.gz') && allowed(loc)) queue.push(loc);
           continue;
         }
         const n = normalizeUrl(loc);
