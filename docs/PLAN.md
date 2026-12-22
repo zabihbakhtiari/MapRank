@@ -98,7 +98,7 @@ The browser talks only to the web app, which passes `/api` to the server. Both l
 
 - **Projects:** every site, with unopened results marked.
 - **Overview:** what the site is about, the three work lists, coverage per pillar.
-- **Map:** pillars and topics in 3D, with a flat version for printing or older computers. Bigger means more important; solid, half and ring mean covered, weak and gap. Choosing a topic flies to it and opens its page details, its improvements and its notes. Arrow keys go to the next topic.
+- **Map:** a mind map with the main topic in the middle, pillars beside it, then topics, then their keywords. Branches open and close, and as many are open at first as stay easy to read on the screen. A 3D view of the same map is one click away. Solid, half and ring mean covered, weak and gap. Choosing a topic opens its page details, its improvements and its notes. Arrow keys go to the next topic.
 - **Improve:** on-page problems found in the crawl, with a score. Opening a topic checks its live page. A gap gets a writing plan instead.
 - **Notes:** on a topic or on the whole map.
 - **Topics, Internal links, Combine pages:** working lists with search, filters, bulk actions and CSV export. Finished items keep their status when you re-analyse, as long as the topic, link or page group comes out the same.

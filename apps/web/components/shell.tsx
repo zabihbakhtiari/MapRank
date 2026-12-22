@@ -99,7 +99,7 @@ function Frame({ user, children }: { user: User; children: ReactNode }) {
       {open && <div className="fixed inset-0 z-30 bg-rail/60 lg:hidden" onClick={close} aria-hidden />}
 
       <aside
-        className={`on-rail fixed inset-y-0 left-0 z-40 flex w-[248px] flex-none flex-col bg-rail text-rail-ink transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] lg:visible lg:sticky lg:top-6 lg:m-3 lg:mr-0 lg:h-[calc(100dvh-3rem)] lg:w-[12.6rem] lg:translate-x-0 wide:w-[14.5rem] lg:rounded-[18px] ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
+        className={`on-rail fixed inset-y-0 left-0 z-40 flex w-[248px] flex-none flex-col bg-rail text-rail-ink transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] lg:visible lg:sticky lg:top-6 lg:m-3 lg:mr-0 lg:h-[calc(100dvh-24px-1.5rem)] lg:w-[12.6rem] lg:translate-x-0 wide:w-[14.5rem] lg:rounded-[18px] ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
         aria-label="Main menu"
       >
         <div className="flex h-16 flex-none items-center justify-between px-4">

@@ -2,7 +2,7 @@
 
 Topical maps, internal links and pages to combine, for any website. Runs on your own computer.
 
-- **3D map** of every topic. Click one to see its page, what to improve and your notes.
+- **Mind map** of every topic: open and close each branch, click a topic to see its page, what to improve and your notes. The same map is there in **3D** too.
 - **Improve:** on-page fixes with ready text to copy, checked against the live page.
 - **Tools:** keyword search, AI Overview search, competitor audit and backlink check.
 

@@ -53,7 +53,7 @@
 
 @theme inline {
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-head), var(--font-body), ui-sans-serif, sans-serif;
+  --font-display: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-code), ui-monospace, monospace;
   --color-rail: var(--rail);
   --color-rail-2: var(--rail-2);
@@ -105,6 +105,7 @@ html {
 
 body {
   min-height: 100dvh;
+  display: flow-root; /* keeps the frame margin inside, so a page that fits does not scroll */
   background:
     radial-gradient(60rem 40rem at 102% 88%, oklch(0.9 0.16 135 / 0.75), transparent 65%),
     radial-gradient(50rem 36rem at -4% 6%, oklch(0.94 0.07 190 / 0.9), transparent 65%),
@@ -551,6 +552,7 @@ body {
 
   /* ── 3D map: names are HTML so they stay sharp, moved by the scene ─────── */
   .space {
+    container-type: inline-size;
     background: radial-gradient(90% 80% at 50% 42%, oklch(0.31 0.045 176), oklch(0.17 0.026 182) 78%);
   }
   .space canvas {
@@ -568,37 +570,50 @@ body {
     position: absolute;
     left: 0;
     top: 0;
-    max-width: 15rem;
+    max-width: 16rem;
+    padding: 0.12rem 0.55rem;
+    border-radius: 999px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     pointer-events: none;
-    font-size: 0.82rem;
+    background: oklch(0.2 0.03 180 / 0.72);
+    font-size: 0.84rem;
     font-weight: 500;
-    line-height: 1.3;
-    color: oklch(0.95 0.01 165);
-    text-shadow: 0 0 3px oklch(0.15 0.03 180), 0 0 7px oklch(0.15 0.03 180), 0 1px 1px oklch(0.15 0.03 180);
+    line-height: 1.35;
+    color: oklch(0.96 0.01 165);
     visibility: hidden;
     will-change: transform;
   }
-  .tag-pillar {
-    font-size: 0.98rem;
-    font-weight: 700;
-    color: #fff;
+  .tag-pillar,
+  .tag-root {
+    padding: 0.22rem 0.8rem;
+    background: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--ink);
   }
   .tag-root {
-    font-family: var(--font-display);
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: #fff;
+    background: var(--lime);
+    font-size: 1.12rem;
+  }
+  @container (max-width: 1400px) {
+    .tag {
+      font-size: 0.76rem;
+    }
+    .tag-pillar,
+    .tag-root {
+      padding: 0.16rem 0.6rem;
+      font-size: 0.86rem;
+    }
   }
   .tag-note::before {
     content: "";
     display: inline-block;
     width: 0.5em;
     height: 0.5em;
-    margin-right: 0.35em;
-    border-radius: 2px;
+    margin-right: 0.4em;
+    border-radius: 999px;
     background: oklch(0.85 0.16 88);
   }
   .glass {
@@ -609,42 +624,198 @@ body {
   }
 
   /* ── Topical map ───────────────────────────────────────────────────────── */
-  .map {
+  .mind {
     cursor: grab;
-    background-image: radial-gradient(oklch(0.86 0.014 165) 1px, transparent 1.2px);
-    background-size: 22px 22px;
+    background: radial-gradient(90rem 50rem at 50% 45%, oklch(1 0 0), oklch(0.982 0.006 165));
   }
-  .map:active {
+  .mind:active {
     cursor: grabbing;
   }
-  .map-node {
-    cursor: pointer;
+  .mind-spot {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: max-content;
   }
-  .map-node:focus-visible {
-    outline: 3px solid var(--brand);
-    outline-offset: 4px;
-  }
-  .map-label,
-  .map-hub {
-    fill: var(--ink);
-    stroke: var(--surface);
-    stroke-width: 0.3em;
-    stroke-linejoin: round;
-    paint-order: stroke;
+  .mind-spot[data-gone] {
     pointer-events: none;
   }
-  .map-label {
-    display: none;
-    font-size: var(--label, 12.5px);
+  .mind-line {
+    stroke: color-mix(in oklab, var(--z) 42%, white);
+    stroke-width: 1.6;
+    transition: stroke 160ms var(--ease);
+  }
+  .mind-line[data-kind="pillar"] {
+    stroke-width: 2.4;
+  }
+  .mind-line[data-kind="word"] {
+    stroke: color-mix(in oklab, var(--z) 26%, white);
+    stroke-width: 1.2;
+  }
+  .mind-line[data-dim] {
+    stroke: oklch(0.94 0.004 165);
+  }
+  .mind-card {
+    display: flex;
+    align-items: center;
+    color: var(--ink);
+    transition:
+      box-shadow 160ms var(--ease),
+      opacity 160ms var(--ease),
+      background 160ms var(--ease);
+  }
+  .mind-card[data-side="left"] {
+    flex-direction: row-reverse;
+  }
+  .mind-card[data-dim] {
+    opacity: 0.28;
+  }
+  .mind-main {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    text-align: left;
+  }
+  .mind-text {
+    max-width: 21rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mind-sub {
+    flex: none;
+    font-size: 0.8em;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .mind-root {
+    border-radius: 1.35rem;
+    background: radial-gradient(circle at 85% 0%, oklch(0.44 0.095 160), var(--rail) 78%);
+    color: #fff;
+    font-size: 1.4rem;
     font-weight: 600;
+    letter-spacing: -0.012em;
+    box-shadow: 0 14px 30px -12px oklch(0.25 0.06 170 / 0.55);
   }
-  .map-hub {
-    font-size: 14px;
-    font-weight: 700;
+  .mind-root .mind-main {
+    padding: 1.05rem 1.6rem;
   }
-  .map-label[data-show],
-  .map-node:hover .map-label {
-    display: block;
+  .mind-root .mind-main::first-letter {
+    text-transform: uppercase;
+  }
+  .mind-pillar {
+    border-radius: 1rem;
+    background: color-mix(in oklab, var(--z) 15%, white);
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.006em;
+  }
+  .mind-pillar .mind-main {
+    gap: 0.65rem;
+    padding: 0.65rem 0.8rem;
+  }
+  .mind-topic {
+    border-radius: 0.8rem;
+    background: color-mix(in oklab, var(--z) 7%, white);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--z) 16%, white);
+    font-size: 0.94rem;
+    font-weight: 500;
+  }
+  .mind-topic[data-status="gap"] {
+    background: #fff;
+  }
+  .mind-topic .mind-main {
+    gap: 0.5rem;
+    padding: 0.46rem 0.75rem;
+  }
+  .mind-word {
+    padding: 0.16rem 0.6rem;
+    font-size: 0.86rem;
+    color: var(--ink-2);
+  }
+  .mind-pillar:hover,
+  .mind-topic:hover {
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in oklab, var(--z) 45%, white),
+      0 8px 18px -10px color-mix(in oklab, var(--z) 55%, transparent);
+  }
+  .mind-topic[data-near] {
+    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--z) 55%, white);
+  }
+  .mind-card[data-on] {
+    box-shadow:
+      0 0 0 2.5px var(--z),
+      0 12px 26px -12px color-mix(in oklab, var(--z) 70%, transparent);
+  }
+  .mind-root[data-on] {
+    box-shadow: 0 0 0 3px var(--lime);
+  }
+  .mind-arrow,
+  .mind-quick button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    cursor: pointer;
+    border-radius: 999px;
+  }
+  .mind-arrow {
+    width: 1.55rem;
+    height: 1.55rem;
+    margin-inline: 0 0.5rem;
+    background: color-mix(in oklab, var(--z) 20%, white);
+    color: color-mix(in oklab, var(--z) 80%, black);
+  }
+  .mind-card[data-side="left"] .mind-arrow {
+    margin-inline: 0.5rem 0;
+  }
+  .mind-topic .mind-arrow {
+    width: 1.3rem;
+    height: 1.3rem;
+    background: color-mix(in oklab, var(--z) 11%, white);
+  }
+  .mind-arrow:hover {
+    background: var(--z);
+    color: #fff;
+  }
+  .mind-arrow svg {
+    width: 62%;
+    height: 62%;
+    stroke-width: 2.6;
+  }
+  .mind-quick {
+    display: flex;
+    gap: 0.25rem;
+    margin-inline: 0 0.5rem;
+  }
+  .mind-card[data-side="left"] .mind-quick {
+    margin-inline: 0.5rem 0;
+  }
+  .mind-quick button {
+    width: 1.65rem;
+    height: 1.65rem;
+    background: var(--z);
+    color: #fff;
+  }
+  .mind-quick button:hover {
+    filter: brightness(1.15);
+  }
+  .mind-root .mind-quick button {
+    background: var(--lime);
+    color: var(--rail);
+  }
+  .mind-quick svg {
+    width: 58%;
+    height: 58%;
+  }
+  .mind-card :focus-visible {
+    border-radius: inherit;
+  }
+  /* the same floating bars, for the light map */
+  .on-light .glass {
+    border-color: var(--line);
+    background: oklch(1 0 0 / 0.96);
+    color: var(--ink);
+    box-shadow: var(--shadow);
   }
 }
 

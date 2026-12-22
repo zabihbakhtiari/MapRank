@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Schibsted_Grotesk } from "next/font/google";
+import { Google_Sans, Google_Sans_Code } from "next/font/google";
 import "./globals.css";
 
-const body = Inter({ variable: "--font-body", subsets: ["latin"] });
-const head = Schibsted_Grotesk({ variable: "--font-head", subsets: ["latin"] });
-const code = JetBrains_Mono({ variable: "--font-code", subsets: ["latin"] });
+const body = Google_Sans({ variable: "--font-body", subsets: ["latin", "latin-ext"], axes: ["opsz", "GRAD"] });
+const code = Google_Sans_Code({ variable: "--font-code", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: { default: "MapRank", template: "%s · MapRank" },
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${body.variable} ${head.variable} ${code.variable}`}>
+    <html lang="en" className={`${body.variable} ${code.variable}`}>
       <body>{children}</body>
     </html>
   );

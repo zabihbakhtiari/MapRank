@@ -15,7 +15,7 @@ export interface MapHandle {
 const BACK = new THREE.Color(0.075, 0.125, 0.125);
 const FILL = { covered: 1, weak: 0.5, gap: 0 } as const;
 /** How far the map sways to each side by itself, in radians, and how fast. */
-const SWAY = 0.2;
+const SWAY = 0.26;
 const PACE = 0.26;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
@@ -33,31 +33,47 @@ function onSphere(i: number, n: number, out = new THREE.Vector3()) {
   return out.set(Math.cos(GOLDEN * i) * r, y, Math.sin(GOLDEN * i) * r);
 }
 
-/** The home page in the middle, pillars around it, and each pillar's topics in a ball around the pillar. */
+/** The home page in the middle, pillars on a ring that has the shape of the screen, and each pillar's topics in a ball around it. */
 function arrange(nodes: MapNode[], shape: number): { spots: Spot[]; at: Map<string, number>; radius: number } {
   const spots: Spot[] = [];
   const at = new Map<string, number>();
   const put = (n: MapNode, p: THREE.Vector3, r: number) => {
     at.set(n.id, spots.length);
-    spots.push({ n, p, r, color: new THREE.Color(...(n.level === "root" ? ([0.72, 0.93, 0.35] as const) : zoneRgb(n.zone, 0.74))) });
+    const color = n.level === "root" ? new THREE.Color(0.8, 0.95, 0.5) : new THREE.Color(...zoneRgb(n.zone, 0.76)).lerp(new THREE.Color(1, 1, 1), 0.1);
+    spots.push({ n, p, r, color });
   };
   const root = nodes.find((n) => n.level === "root");
   const pillars = nodes.filter((n) => n.level === "pillar");
   const kids = pillars.map((p) => nodes.filter((n) => n.level === "cluster" && n.parentId === p.id).sort((a, b) => b.priority - a.priority));
-  const ball = kids.map((k) => 5 + Math.sqrt(k.length) * 2.1);
-  const wide = Math.max(8, ...ball);
-  // far enough out that neighbouring balls do not run into each other
-  const around = Math.max(20, wide * 0.8 * Math.sqrt(Math.max(1, pillars.length)));
-  if (root) put(root, new THREE.Vector3(), 3.4);
-  const dir = new THREE.Vector3();
+  const ball = kids.map((k) => 5 + Math.sqrt(k.length) * 1.9);
+  if (root) put(root, new THREE.Vector3(), 3.2);
+
+  // a ring just long enough for every ball to sit beside the next without touching
+  const need = ball.reduce((s, b) => s + b * 2, 0) * 1.2;
+  const biggest = Math.max(8, ...ball);
+  const flat = Math.sqrt((shape * shape + 1) / 2);
+  const b = Math.max(biggest + 9, need / (2 * Math.PI * flat));
+  const a = b * shape;
+  const steps = 720;
+  const along: number[] = [0];
+  const on = (i: number) => new THREE.Vector3(Math.sin((i / steps) * Math.PI * 2) * a, Math.cos((i / steps) * Math.PI * 2) * b, 0);
+  for (let i = 1; i <= steps; i++) along.push(along[i - 1] + on(i).distanceTo(on(i - 1)));
+  const scale = along[steps] / ball.reduce((s, x) => s + x * 2, 0);
+  let gone = 0;
   pillars.forEach((p, i) => {
-    // flat and broad on a wide screen, upright on a phone
-    const hub = onSphere(i, pillars.length).multiply(dir.set(1.02 * shape, 0.86 / shape, 1.02 * shape)).multiplyScalar(around).clone();
-    put(p, hub, 2.1);
+    const middle = (gone + ball[i]) * scale;
+    gone += ball[i] * 2;
+    const hub = on(Math.max(0, along.findIndex((d) => d >= middle))).setZ(i % 2 ? -4 : 4);
+    put(p, hub, 1.9);
     kids[i].forEach((n, k) => {
-      const v = onSphere(k, kids[i].length);
-      const size = ball[i] * (0.78 + (k % 3) * 0.13);
-      put(n, v.multiplyScalar(size).add(hub), 0.55 + (n.priority / 100) * 0.75);
+      // rings like petals: nothing sits in front of the pillar, and every spoke can be followed
+      const total = kids[i].length;
+      const inner = total > 9 ? Math.round(total * 0.34) : 0;
+      const near = k < inner;
+      const [spot, count] = near ? [k, inner] : [k - inner, total - inner];
+      const angle = ((spot + 0.5) / count) * Math.PI * 2 + (near ? Math.PI / count : 0);
+      const reach = ball[i] * (near ? 0.56 : inner ? 0.98 : 0.82);
+      put(n, new THREE.Vector3(Math.sin(angle) * reach, -Math.cos(angle) * reach * 0.94, (k % 2 ? 1 : -1) * (near ? 3.2 : 1.8)).add(hub), 0.6 + (n.priority / 100) * 0.6);
     });
   });
   return { spots, at, radius: Math.max(24, ...spots.map((s) => s.p.length() + s.r)) };
@@ -72,22 +88,22 @@ void main() {
   vNormalView = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * normal);
   gl_Position = projectionMatrix * view;
 }`;
-// Solid, half and hollow are decided against the viewer, so a topic reads the same from every side.
+// A page that exists is a solid ball. A gap is a glass one: see-through, with a bright edge. Weak is in between.
 const NODE_FRAGMENT = `
 uniform vec3 back; uniform float near; uniform float far;
 varying vec3 vTint; varying vec3 vNormalView; varying vec3 vPos; varying float vFill; varying float vDim; varying float vGlow;
 void main() {
   vec3 n = normalize(vNormalView); vec3 v = normalize(-vPos);
+  vec3 sun = normalize(vec3(-0.45, 0.8, 0.65));
   float facing = max(dot(n, v), 0.0);
-  float light = 0.42 + 0.62 * max(dot(n, normalize(vec3(0.35, 0.75, 0.6))), 0.0);
-  float shine = pow(max(dot(reflect(-normalize(vec3(0.35, 0.75, 0.6)), n), v), 0.0), 26.0) * 0.45;
-  vec3 solid = vTint * light + shine;
-  float rim = smoothstep(0.62, 0.42, facing);
-  vec3 hollow = mix(mix(back, vTint, 0.14) + shine * 0.5, vTint * 1.05, rim);
-  float full = vFill > 0.75 ? 1.0 : vFill > 0.25 ? smoothstep(0.03, -0.03, n.x) : 0.0;
-  vec3 c = mix(hollow, solid, full);
-  c = mix(c, vec3(1.0), vGlow * smoothstep(0.5, 0.2, facing));
-  float fog = smoothstep(near, far, -vPos.z) * 0.62;
+  float edge = pow(1.0 - facing, 2.6);
+  float wrap = dot(n, sun) * 0.5 + 0.5;
+  float shine = pow(max(dot(reflect(-sun, n), v), 0.0), 38.0);
+  vec3 solid = vTint * mix(0.38, 1.08, wrap * wrap) + vTint * edge * 0.35 + shine * 0.3;
+  vec3 glass = mix(back * 1.15, vTint, 0.16 + 0.14 * wrap) + vTint * edge * 0.75 + shine * 0.35;
+  vec3 c = mix(glass, solid, vFill > 0.75 ? 1.0 : vFill * 0.9);
+  c = mix(c, vec3(1.0), vGlow * smoothstep(0.55, 0.15, facing));
+  float fog = smoothstep(near, far, -vPos.z) * 0.5;
   c = mix(c, back, max(fog * (1.0 - vGlow), vDim * 0.9));
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -126,7 +142,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
   const box = useRef<HTMLDivElement>(null);
   const tags = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const [shape] = useState(() => Math.min(1.75, Math.max(0.85, window.innerWidth / window.innerHeight / 1.25)));
+  const [shape] = useState(() => Math.min(2.3, Math.max(0.6, (window.innerWidth / window.innerHeight) * 1.05)));
   const world = useMemo(() => arrange(nodes, shape), [nodes, shape]);
   const live = useRef<{ zoom: MapHandle["zoom"]; fit: MapHandle["fit"]; select: (id: string) => void; paint: () => void } | null>(null);
   const props = useRef({ selected, dim, onPick, onFail, rightRem, spin });
@@ -163,7 +179,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
 
     // ── Topics ──
     const uniforms = { back: { value: BACK }, near: { value: 1 }, far: { value: 2 } };
-    const ball = new THREE.InstancedBufferGeometry().copy(new THREE.SphereGeometry(1, 30, 20) as unknown as THREE.InstancedBufferGeometry);
+    const ball = new THREE.InstancedBufferGeometry().copy(new THREE.SphereGeometry(1, 40, 28) as unknown as THREE.InstancedBufferGeometry);
     const count = spots.length;
     const tint = new Float32Array(count * 3);
     const dimmed = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
@@ -185,7 +201,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
       const to = s.n.level === "pillar" ? rootAt : (at.get(s.n.parentId ?? "") ?? -1);
       return to >= 0 && to !== i ? [{ i, to }] : [];
     });
-    const rod = new THREE.InstancedBufferGeometry().copy(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true) as unknown as THREE.InstancedBufferGeometry);
+    const rod = new THREE.InstancedBufferGeometry().copy(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true) as unknown as THREE.InstancedBufferGeometry);
     const rodDim = new THREE.InstancedBufferAttribute(new Float32Array(joins.length), 1);
     const flat = (v: number) => new THREE.InstancedBufferAttribute(new Float32Array(joins.length).fill(v), 1);
     const rodTint = new Float32Array(joins.length * 3);
@@ -194,8 +210,8 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
     rod.setAttribute("dim", rodDim);
     rod.setAttribute("fill", flat(1));
     rod.setAttribute("glow", flat(0));
-    const rods = new THREE.InstancedMesh(rod, new THREE.ShaderMaterial({ vertexShader: NODE_VERTEX, fragmentShader: LINE_FRAGMENT, uniforms: { ...uniforms, strength: { value: 0.5 } } }), Math.max(1, joins.length));
-    joins.forEach((j, k) => rods.setMatrixAt(k, stick(spots[j.i].p, spots[j.to].p, spots[j.i].n.level === "pillar" ? 0.17 : 0.055, m)));
+    const rods = new THREE.InstancedMesh(rod, new THREE.ShaderMaterial({ vertexShader: NODE_VERTEX, fragmentShader: LINE_FRAGMENT, uniforms: { ...uniforms, strength: { value: 0.42 } } }), Math.max(1, joins.length));
+    joins.forEach((j, k) => rods.setMatrixAt(k, stick(spots[j.i].p, spots[j.to].p, spots[j.i].n.level === "pillar" ? 0.1 : 0.035, m)));
     rods.count = joins.length;
     rods.frustumCulled = false;
     scene.add(rods);
@@ -212,10 +228,10 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
 
     // faint dust, so turning the map reads as depth
     const dust = new THREE.BufferGeometry();
-    const grains = new Float32Array(420 * 3);
-    for (let i = 0; i < 420; i++) onSphere(i, 420).multiplyScalar(radius * (1.5 + ((i * 7919) % 100) / 55)).toArray(grains, i * 3);
+    const grains = new Float32Array(160 * 3);
+    for (let i = 0; i < 160; i++) onSphere(i, 160).multiplyScalar(radius * (1.5 + ((i * 7919) % 100) / 55)).toArray(grains, i * 3);
     dust.setAttribute("position", new THREE.BufferAttribute(grains, 3));
-    const dustMaterial = new THREE.PointsMaterial({ color: 0x5c8a83, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.45 });
+    const dustMaterial = new THREE.PointsMaterial({ color: 0x5c8a83, size: 1.5, sizeAttenuation: false, transparent: true, opacity: 0.3 });
     scene.add(new THREE.Points(dust, dustMaterial));
 
     // ── Names ──
@@ -227,7 +243,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
       return el;
     });
     let widths = labels.map((l) => l.offsetWidth);
-    let lineHeight = labels[0]?.offsetHeight ?? 18;
+    let heights = labels.map((l) => l.offsetHeight);
     const shown = new Uint8Array(count);
     const sx = new Float32Array(count);
     const sy = new Float32Array(count);
@@ -260,16 +276,17 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
         return level + n.priority * 3 + (n.notes ? 120 : 0) + (shown[i] ? 140 : 0) - (depth[i] / near) * 260;
       };
       const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => rank(b) - rank(a));
-      const taken: number[][] = [];
+      // no name lies across a pillar
+      const taken = spots.flatMap((s, i) => (s.n.level === "cluster" ? [] : [[sx[i] - sr[i] * 0.8, sy[i] - sr[i] * 0.8, sx[i] + sr[i] * 0.8, sy[i] + sr[i] * 0.8]]));
       const next = new Uint8Array(count);
       const small = widths.length > 60 && camera.position.distanceTo(controls.target) > radius * 1.2;
-      let room = small ? Math.round((W * H) / 42000) : 160;
+      let room = small ? Math.round((W * H) / 38000) : 160;
       for (const i of order) {
         if (room <= 0) break;
         if (sr[i] < 1.6 || (i !== chosen && dimmed.array[i])) continue;
         const y = sy[i] + sr[i] + 3;
         const w = widths[i] / 2 + 5;
-        const b = [sx[i] - w, y, sx[i] + w, y + lineHeight];
+        const b = [sx[i] - w, y, sx[i] + w, y + heights[i]];
         if (b[2] < 0 || b[0] > W || b[3] < 0 || b[1] > H) continue;
         if (i !== chosen && taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
         taken.push(b);
@@ -285,7 +302,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
       for (let i = 0; i < count; i++) {
         if (!shown[i]) continue;
         labels[i].style.transform = `translate(${(sx[i] - widths[i] / 2).toFixed(1)}px, ${(sy[i] + sr[i] + 3).toFixed(1)}px)`;
-        labels[i].style.opacity = i === chosen || i === hover ? "1" : String(Math.max(0.55, Math.min(1, 1.35 - depth[i] / reach)).toFixed(2));
+        labels[i].style.opacity = i === chosen || i === hover ? "1" : String(Math.max(spots[i].n.level === "cluster" ? 0.6 : 0.9, Math.min(1, 1.35 - depth[i] / reach)).toFixed(2));
       }
       if (card.current) {
         const on = chosen >= 0 && sr[chosen] > 0;
@@ -293,7 +310,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
         if (on) {
           const half = card.current.offsetWidth / 2;
           const x = Math.min(W - half - 8, Math.max(half + 8, sx[chosen]));
-          const y = Math.min(H - card.current.offsetHeight - 76, sy[chosen] + sr[chosen] + lineHeight + 12);
+          const y = Math.min(H - card.current.offsetHeight - 76, sy[chosen] + sr[chosen] + heights[chosen] + 12);
           card.current.style.transform = `translate(${(x - half).toFixed(1)}px, ${y.toFixed(1)}px)`;
         }
       }
@@ -324,14 +341,14 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
       const list = (ids ?? []).flatMap((id) => at.get(id) ?? []).map((i) => spots[i]);
       const some = list.length ? list : spots;
       const middle = new THREE.Box3().setFromPoints(some.map((s) => s.p)).getCenter(new THREE.Vector3());
-      const dir = list.length ? middle.clone().setY(middle.y * 0.6 + 6).addScaledVector(looking().normalize(), middle.length() * 0.35) : looking();
+      const dir = list.length || !quick ? new THREE.Vector3((middle.x / radius) * 0.4, 0.13, 1) : looking();
       // measured in the plane that faces the viewer, so a wide map uses a wide screen
       dir.normalize();
       const side = new THREE.Vector3().crossVectors(UP, dir).normalize();
       const up = new THREE.Vector3().crossVectors(dir, side);
       const halfV = Math.tan((camera.fov * Math.PI) / 360);
       // names are wider than the balls they belong to
-      const halfH = (halfV * (free() - (W > 760 ? lineHeight * 9 : 40))) / H;
+      const halfH = (halfV * (free() - (W > 760 ? 110 : 40))) / H;
       const tall = (halfV * (H - 90)) / H;
       // nearer topics take more room on screen, so centre what is seen rather than what is measured
       let distance = radius * 2.4;
@@ -373,11 +390,11 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
           const b = spots[o].p;
           const mid = a.clone().add(b).multiplyScalar(0.5);
           mid.addScaledVector(mid.lengthSq() > 1 ? mid.clone().normalize() : UP, a.distanceTo(b) * 0.22);
-          arcs.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, mid, b), 28, 0.075, 5), arcMaterial));
+          arcs.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, mid, b), 28, 0.05, 6), arcMaterial));
         }
         if (s.n.level === "root") fit(undefined, quick);
-        // from outside looking in, so the rest of the map is the background
-        else go(s.p, s.p.clone().setY(s.p.y * 0.5).normalize().multiplyScalar(1.2).add(looking().normalize()).add(new THREE.Vector3(0, 0.22, 0)), s.n.level === "pillar" ? 46 : 30, quick);
+        // a little from the side it is on, so the rest of the map lies behind it
+        else go(s.p, new THREE.Vector3((s.p.x / radius) * 0.55, 0.2, 1), s.n.level === "pillar" ? 46 : 30, quick);
       }
       glow.needsUpdate = true;
       chooseLabels();
@@ -400,7 +417,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
       camera.aspect = W / H;
       camera.updateProjectionMatrix();
       widths = labels.map((l) => l.offsetWidth);
-      lineHeight = labels[0]?.offsetHeight ?? 18;
+      heights = labels.map((l) => l.offsetHeight);
       if (first || chosen < 0) fit(undefined, true);
       if (first && props.current.selected) select(props.current.selected, true);
     }
@@ -453,7 +470,7 @@ export default function Map3D({ nodes, selected, spin, dim, onPick, onFail, left
     const onWheel = () => void (trip = null);
     canvas.addEventListener("wheel", onWheel, { passive: true });
 
-    camera.position.set(radius * 0.5, (radius * 0.72) / shape, radius * 1.6);
+    camera.position.set(0, radius * 0.22, radius * 1.7);
     const ro = new ResizeObserver(resize);
     ro.observe(host);
     resize();
