@@ -20,7 +20,7 @@ MapRank is a free SEO tool that draws a topical map of any website and tells you
 |---|---|
 | ![Overview page with coverage, counts and charts](docs/images/overview.webp) **Overview:** coverage and the work left to do | ![A topic open beside the map with its page details](docs/images/topic.webp) **Topic details:** click any card on the map |
 | ![Table of internal links to add with anchor text](docs/images/links.webp) **Internal links:** where to add them and what to write | ![Two similar pages with steps to merge them](docs/images/combine.webp) **Combine:** pages chasing the same search |
-| ![The same map in 3D](docs/images/3d-map.webp) **3D view** of the same map | |
+| ![The same map in 3D](docs/images/3d-map.webp) **3D view:** each pillar is an island. A ball is a topic with a page, an empty hollow is a gap | |
 
 The screenshots use demo data.
 
