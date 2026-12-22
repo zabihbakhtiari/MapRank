@@ -34,7 +34,7 @@ No one can list every SEO product. This is the working field, grouped by job, wi
 
 | Provider | Cost | Status |
 |---|---|---|
-| DataForSEO Labs | $0.012 per request plus $0.00012 per row, confirmed on the account. $1 trial credit, then a $50 minimum deposit | **Connected** |
+| DataForSEO Labs | $0.012 per request plus $0.00012 per row. $1 trial credit, then a $50 minimum deposit | Supported |
 | DataForSEO live search results | $0.002 per request | Next step, see roadmap |
 | Serper | About 2,500 free searches to start | Possible fallback |
 | Brave Search API | About $5 of free credit a month | Possible fallback; its own index, not Google's |
@@ -84,8 +84,8 @@ The vocabulary follows Koray Tuğberk GÜBÜR's topical authority framework.
 
 | Part | Choice | Why |
 |---|---|---|
-| Interface | Next.js 16, React 19, Tailwind 4 | Requested; pages are prebuilt and data loads in the browser |
-| Server | Node.js, Fastify, TypeScript run directly | Requested; no build step |
+| Interface | Next.js 16, React 19, Tailwind 4 | Pages are prebuilt and data loads in the browser |
+| Server | Node.js, Fastify, TypeScript run directly | No build step |
 | Storage | SQLite, built into Node | One file, nothing to run or back up separately |
 | Meaning | transformers.js on the CPU | No GPU, no API |
 | Email | SMTP. Mailpit in Docker locally, any provider in production | Same code for both |
